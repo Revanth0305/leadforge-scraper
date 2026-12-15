@@ -1,0 +1,58 @@
+import type {
+  CampaignCreatePayload,
+  CampaignDetail,
+  CampaignSummary,
+  CycleEvent,
+  ProviderInfo,
+} from "./types";
+
+async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, init);
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(text || `HTTP ${res.status}`);
+  }
+  return (await res.json()) as T;
+}
+
+export const api = {
+  listProviders: () => requestJson<ProviderInfo[]>("/api/providers"),
+  listCampaigns: () => requestJson<CampaignSummary[]>("/api/campaigns"),
+  getCampaign: (id: string) => requestJson<CampaignDetail>(`/api/campaigns/${id}`),
+  createCampaign: (payload: CampaignCreatePayload) =>
+    requestJson<CampaignSummary>("/api/campaigns", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  deleteCampaign: (id: string) =>
+    requestJson<{ deleted: boolean }>(`/api/campaigns/${id}`, {
+      method: "DELETE",
+    }),
+  exportUrl: (id: string, format: "csv" | "json") =>
+    `/api/campaigns/${id}/export?format=${format}`,
+  subscribeEvents: (
+    id: string,
+    onEvent: (event: CycleEvent) => void,
+    onDone: () => void
+  ): (() => void) => {
+    const es = new EventSource(`/api/campaigns/${id}/events`);
+    es.onmessage = (msg) => {
+      try {
+        const parsed = JSON.parse(msg.data) as CycleEvent;
+        onEvent(parsed);
+        if (parsed.stage === "complete" || parsed.stage === "error") {
+          es.close();
+          onDone();
+        }
+      } catch {
+        // Ignore malformed frame
+      }
+    };
+    es.onerror = () => {
+      es.close();
+      onDone();
+    };
+    return () => es.close();
+  },
+};
