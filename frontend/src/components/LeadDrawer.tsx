@@ -19,7 +19,7 @@ export function LeadDrawer({ lead, onClose }: LeadDrawerProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-xs">
+    <div className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-sm">
       <div className="flex h-full w-full max-w-md flex-col border-l border-slate-800 bg-slate-900 shadow-2xl">
         <div className="flex items-start justify-between border-b border-slate-800 p-5">
           <div>
