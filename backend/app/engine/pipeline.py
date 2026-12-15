@@ -10,6 +10,7 @@ from app.db import Database, db as default_db
 from app.enrichment.crawler import enrich_lead_from_website
 from app.enrichment.validator import deduplicate_leads, validate_and_finalize_leads
 from app.engine.matrix import ExpandedQuery, expand_query_matrix
+from app.intelligence.adaptive import extract_adaptive_followups
 from app.intelligence.planner import build_trade_intelligence_plan
 from app.models import CampaignCreateRequest, CycleEvent, RawDiscoveryLead
 from app.providers import resolve_provider
@@ -50,7 +51,7 @@ async def run_campaign_pipeline(
     payload: CampaignCreateRequest,
     store: Database = default_db,
 ) -> None:
-    """Execute the 4-cycle lead scraping pipeline and emit live progress events."""
+    """Execute the 4-cycle lead scraping pipeline with Wave 2 adaptive discovery."""
 
     async def emit(
         cycle: int,
@@ -78,7 +79,9 @@ async def run_campaign_pipeline(
         # ------------------------------------------------------------------
         # CYCLE 1: Query Matrix / Trade & Geo Intelligence Expansion
         # ------------------------------------------------------------------
+        query_budget = min(250, max(36, (payload.max_leads // 15) + 12))
         queries: list[ExpandedQuery]
+
         if payload.trade_mode:
             await emit(
                 cycle=1,
@@ -90,7 +93,6 @@ async def run_campaign_pipeline(
                 ),
                 progress=5,
             )
-            query_budget = min(250, max(36, (payload.max_leads // 15) + 12))
             plan = build_trade_intelligence_plan(
                 state=payload.state,
                 vertical_ids=payload.verticals,
@@ -103,17 +105,14 @@ async def run_campaign_pipeline(
             )
             queries = plan.queries
             all_cities = [c for cities in plan.cities_by_tier.values() for c in cities]
-            store.update_campaign(
-                campaign_id,
-                total_queries=len(queries),
-            )
+            store.update_campaign(campaign_id, total_queries=len(queries))
             await emit(
                 cycle=1,
                 stage="matrix",
                 status="done",
                 message=(
                     f"Mapped {len(all_cities)} cities, {len(plan.hubs)} trade hubs, "
-                    f"{len(plan.brands)} brand anchors -> {len(queries)} search sentences."
+                    f"{len(plan.brands)} brand anchors -> {len(queries)} Wave 1 sentences."
                 ),
                 progress=18,
                 stats={
@@ -138,21 +137,22 @@ async def run_campaign_pipeline(
                 cycle=1,
                 stage="matrix",
                 status="running",
-                message="Expanding seed keywords, locations, and modifiers into search matrix...",
+                message="Expanding seed keywords into diverse showroom & distributor sentences...",
                 progress=5,
             )
             queries = expand_query_matrix(
                 keywords=payload.keywords,
                 locations=payload.locations,
                 modifiers=payload.modifiers,
-                max_queries=30,
+                max_queries=query_budget,
+                diversify_sentences=True,
             )
             store.update_campaign(campaign_id, total_queries=len(queries))
             await emit(
                 cycle=1,
                 stage="matrix",
                 status="done",
-                message=f"Generated {len(queries)} targeted search queries across {max(len(payload.locations), 1)} location(s).",
+                message=f"Generated {len(queries)} Wave 1 search sentences across {max(len(payload.locations), 1)} location(s).",
                 progress=18,
                 stats={
                     "total_queries": len(queries),
@@ -170,7 +170,7 @@ async def run_campaign_pipeline(
             )
 
         # ------------------------------------------------------------------
-        # CYCLE 2: Concurrent Paginated Google Discovery
+        # CYCLE 2: Concurrent Discovery (Wave 1 + Adaptive Wave 2)
         # ------------------------------------------------------------------
         provider = resolve_provider(payload.provider, payload.api_keys)
         await emit(
@@ -178,7 +178,7 @@ async def run_campaign_pipeline(
             stage="discovery",
             status="running",
             message=(
-                f"Starting concurrent Google discovery via '{payload.provider}' "
+                f"Wave 1: Concurrent discovery via '{payload.provider}' "
                 f"(up to {payload.max_pages_per_query} page(s)/query)..."
             ),
             progress=22,
@@ -191,49 +191,111 @@ async def run_campaign_pipeline(
         completed_queries = 0
         lock = asyncio.Lock()
 
-        async def _run_query(eq: ExpandedQuery) -> list[RawDiscoveryLead]:
+        async def _run_batch(
+            batch_queries: list[ExpandedQuery],
+            wave_label: str,
+            start_pct: int,
+            end_pct: int,
+        ) -> None:
             nonlocal completed_queries
-            async with sem_discovery:
-                if len(discovered) >= payload.max_leads * 2:
-                    return []
-                batch = await provider.search(
-                    eq,
-                    limit=per_query_limit,
-                    max_pages=payload.max_pages_per_query,
+            total_in_wave = max(len(batch_queries), 1)
+            wave_done = 0
+
+            async def _run_one(eq: ExpandedQuery) -> None:
+                nonlocal completed_queries, wave_done
+                async with sem_discovery:
+                    if len(discovered) >= payload.max_leads * 2:
+                        return
+                    hits = await provider.search(
+                        eq,
+                        limit=per_query_limit,
+                        max_pages=payload.max_pages_per_query,
+                    )
+                    async with lock:
+                        discovered.extend(hits)
+                        completed_queries += 1
+                        wave_done += 1
+                        idx = wave_done
+                        raw_total = len(discovered)
+                    pct = start_pct + int((idx / total_in_wave) * (end_pct - start_pct))
+                    await emit(
+                        cycle=2,
+                        stage="discovery",
+                        status="running",
+                        message=(
+                            f"{wave_label} [{idx}/{total_in_wave}] '{eq.query}' -> "
+                            f"{len(hits)} hits ({raw_total} raw total)."
+                        ),
+                        progress=min(pct, end_pct),
+                        stats={
+                            "query": eq.query,
+                            "batch_count": len(hits),
+                            "raw_total": raw_total,
+                        },
+                    )
+
+            await asyncio.gather(*(_run_one(eq) for eq in batch_queries))
+
+        await _run_batch(queries, "Wave 1", 22, 40)
+        deduped_w1 = deduplicate_leads(discovered)
+
+        # Wave 2: Adaptive self-learning follow-ups based on Wave 1 results
+        followup_queries: list[ExpandedQuery] = []
+        if payload.adaptive_followup and deduped_w1 and len(deduped_w1) < payload.max_leads:
+            followup_budget = min(30, max(8, payload.max_leads // 25))
+            followup_queries = extract_adaptive_followups(
+                wave1_leads=deduped_w1,
+                executed_queries=queries,
+                target_verticals=payload.verticals,
+                state=payload.state,
+                max_followups=followup_budget,
+            )
+            if followup_queries:
+                store.update_campaign(
+                    campaign_id,
+                    total_queries=len(queries) + len(followup_queries),
                 )
-                async with lock:
-                    discovered.extend(batch)
-                    completed_queries += 1
-                    idx = completed_queries
-                    raw_total = len(discovered)
-                progress = 22 + int((idx / max(len(queries), 1)) * 28)
                 await emit(
                     cycle=2,
                     stage="discovery",
                     status="running",
                     message=(
-                        f"Query [{idx}/{len(queries)}] '{eq.query}' -> "
-                        f"{len(batch)} candidates ({raw_total} raw total)."
+                        f"Wave 2 Adaptive Follow-Up: learned top localities & brands from Wave 1 -> "
+                        f"spawning {len(followup_queries)} targeted follow-up sentences."
                     ),
-                    progress=min(progress, 50),
+                    progress=42,
                     stats={
-                        "query": eq.query,
-                        "batch_count": len(batch),
-                        "raw_total": raw_total,
+                        "adaptive_count": len(followup_queries),
+                        "adaptive_queries": [
+                            {
+                                "keyword": q.keyword,
+                                "location": q.location,
+                                "modifier": q.modifier,
+                                "query": q.query,
+                            }
+                            for q in followup_queries
+                        ],
                     },
                 )
-                return batch
-
-        await asyncio.gather(*(_run_query(eq) for eq in queries))
+                await _run_batch(followup_queries, "Wave 2 (Adaptive)", 42, 51)
 
         deduped = deduplicate_leads(discovered)[: payload.max_leads]
+        wave2_added = max(0, len(deduped) - len(deduped_w1))
         await emit(
             cycle=2,
             stage="discovery",
             status="done",
-            message=f"Discovery complete: {len(discovered)} raw hits synchronized into {len(deduped)} unique businesses.",
+            message=(
+                f"Discovery complete: {len(discovered)} raw hits synchronized into "
+                f"{len(deduped)} unique businesses"
+                + (f" (+{wave2_added} from Adaptive Wave 2)." if followup_queries else ".")
+            ),
             progress=52,
-            stats={"raw_total": len(discovered), "unique_leads": len(deduped)},
+            stats={
+                "raw_total": len(discovered),
+                "unique_leads": len(deduped),
+                "wave2_added": wave2_added,
+            },
         )
 
         # ------------------------------------------------------------------
@@ -281,7 +343,7 @@ async def run_campaign_pipeline(
                 message="Extracting structured contact profiles, brand signals & social links...",
                 progress=68,
             )
-            await asyncio.sleep(0.25)
+            await asyncio.sleep(0.2)
             enriched = deduped
 
         email_hits = sum(1 for item in enriched if item.emails)

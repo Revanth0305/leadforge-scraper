@@ -32,6 +32,10 @@ export function QueryInspector({
     );
   }, [queries, filter]);
 
+  const adaptiveCount = queries.filter((q) =>
+    q.modifier.startsWith("Adaptive")
+  ).length;
+
   if (queries.length === 0 && scaleProxies.length === 0) {
     return null;
   }
@@ -51,6 +55,11 @@ export function QueryInspector({
           <span className="rounded-full bg-indigo-500/15 px-2 py-0.5 text-[11px] font-semibold text-indigo-300">
             {queries.length} sentences
           </span>
+          {adaptiveCount > 0 && (
+            <span className="rounded-full bg-fuchsia-500/15 px-2 py-0.5 text-[11px] font-semibold text-fuchsia-300">
+              {adaptiveCount} adaptive Wave 2
+            </span>
+          )}
           {cityCount > 0 && (
             <span className="rounded-full bg-cyan-500/10 px-2 py-0.5 text-[11px] text-cyan-300">
               {cityCount} cities
@@ -129,7 +138,17 @@ export function QueryInspector({
                     <td className="px-3 py-2 text-slate-500">{idx + 1}</td>
                     <td className="px-3 py-2 text-cyan-300">{item.keyword}</td>
                     <td className="px-3 py-2 text-slate-300">{item.location || "—"}</td>
-                    <td className="px-3 py-2 text-amber-300">{item.modifier || "—"}</td>
+                    <td className="px-3 py-2">
+                      <span
+                        className={
+                          item.modifier.startsWith("Adaptive")
+                            ? "rounded bg-fuchsia-500/15 px-1.5 py-0.5 text-[10px] font-medium text-fuchsia-300"
+                            : "text-amber-300"
+                        }
+                      >
+                        {item.modifier || "—"}
+                      </span>
+                    </td>
                     <td className="px-3 py-2 font-mono text-[11px] text-slate-100">
                       {item.query}
                     </td>

@@ -98,6 +98,7 @@ export interface CampaignCreatePayload {
   include_brands?: boolean;
   include_hubs?: boolean;
   custom_proxies?: string[];
+  adaptive_followup?: boolean;
   max_pages_per_query?: number;
 }
 

@@ -170,6 +170,13 @@ export function App() {
       (ev) => ev.cycle === 1 && ev.stage === "matrix" && ev.status === "done"
     );
     const runQueries = matrixDone?.stats?.queries as QueryDetailItem[] | undefined;
+    const adaptiveEvents = liveEvents.filter(
+      (ev) => ev.cycle === 2 && Array.isArray(ev.stats?.adaptive_queries)
+    );
+    const adaptiveQueries = adaptiveEvents.flatMap(
+      (ev) => (ev.stats?.adaptive_queries as QueryDetailItem[]) ?? []
+    );
+
     if (runQueries && runQueries.length > 0) {
       const citiesObj = matrixDone?.stats?.cities_by_tier as
         | Record<string, string[]>
@@ -178,7 +185,7 @@ export function App() {
         ? Object.values(citiesObj).reduce((s, arr) => s + arr.length, 0)
         : 0;
       return {
-        queries: runQueries,
+        queries: [...runQueries, ...adaptiveQueries],
         scaleProxies: planPreview?.scale_proxies ?? [],
         hubCount: Number(matrixDone?.stats?.hubs_count ?? 0),
         cityCount,

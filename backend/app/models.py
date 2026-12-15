@@ -38,6 +38,7 @@ class CampaignCreateRequest(BaseModel):
     include_brands: bool = True
     include_hubs: bool = True
     custom_proxies: list[str] = Field(default_factory=list)
+    adaptive_followup: bool = True
     max_pages_per_query: int = Field(default=2, ge=1, le=3)
 
     @model_validator(mode="after")

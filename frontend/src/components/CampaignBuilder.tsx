@@ -96,6 +96,7 @@ export function CampaignBuilder({
   const [maxLeads, setMaxLeads] = useState(100);
   const [enrichWebsites, setEnrichWebsites] = useState(true);
   const [verifyMx, setVerifyMx] = useState(true);
+  const [adaptiveFollowup, setAdaptiveFollowup] = useState(true);
 
   useEffect(() => {
     api
@@ -198,6 +199,7 @@ export function CampaignBuilder({
         include_brands: includeBrands,
         include_hubs: includeHubs,
         custom_proxies: splitList(customProxiesRaw),
+        adaptive_followup: adaptiveFollowup,
         max_pages_per_query: 2,
       });
       return;
@@ -217,6 +219,7 @@ export function CampaignBuilder({
       verify_mx: verifyMx,
       api_keys: apiKeys,
       trade_mode: false,
+      adaptive_followup: adaptiveFollowup,
       max_pages_per_query: 2,
     });
   };
@@ -601,8 +604,17 @@ export function CampaignBuilder({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-2 pt-1">
-          <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs text-slate-300">
+        <div className="grid grid-cols-3 gap-2 pt-1">
+          <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950/60 px-2.5 py-2 text-[11px] text-slate-300">
+            <input
+              type="checkbox"
+              checked={adaptiveFollowup}
+              onChange={(e) => setAdaptiveFollowup(e.target.checked)}
+              className="rounded accent-indigo-500"
+            />
+            Adaptive Wave 2
+          </label>
+          <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950/60 px-2.5 py-2 text-[11px] text-slate-300">
             <input
               type="checkbox"
               checked={enrichWebsites}
@@ -611,7 +623,7 @@ export function CampaignBuilder({
             />
             Crawl Websites
           </label>
-          <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs text-slate-300">
+          <label className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-800 bg-slate-950/60 px-2.5 py-2 text-[11px] text-slate-300">
             <input
               type="checkbox"
               checked={verifyMx}
