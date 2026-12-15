@@ -1,6 +1,15 @@
-import { useState } from "react";
-import { Play, SlidersHorizontal, Sparkles } from "lucide-react";
-import type { CampaignCreatePayload, ProviderInfo, ProviderMode, RuntimeApiKeys } from "../types";
+import { useEffect, useState } from "react";
+import { Building2, Compass, MapPin, Play, SlidersHorizontal, Sparkles } from "lucide-react";
+import { api } from "../api";
+import type {
+  CampaignCreatePayload,
+  ProviderInfo,
+  ProviderMode,
+  RuntimeApiKeys,
+  TradeCatalog,
+  TradePlanResponse,
+  TurnoverTarget,
+} from "../types";
 
 interface CampaignBuilderProps {
   providers: ProviderInfo[];
@@ -10,28 +19,22 @@ interface CampaignBuilderProps {
   onOpenSettings: () => void;
 }
 
-const PRESETS = [
-  {
-    label: "Solar Installers",
-    name: "Commercial Solar Outreach",
-    keywords: "solar installer, commercial solar",
-    locations: "Austin TX, Dallas TX",
-    modifiers: "commercial, top rated",
-  },
-  {
-    label: "Dental Clinics",
-    name: "Dental Practices Q1",
-    keywords: "dental clinic, cosmetic dentistry",
-    locations: "Seattle WA, Bellevue WA",
-    modifiers: "family, private",
-  },
-  {
-    label: "B2B Logistics",
-    name: "3PL & Freight Leads",
-    keywords: "freight brokerage, 3pl warehouse",
-    locations: "Chicago IL, Columbus OH",
-    modifiers: "logistics",
-  },
+const DEFAULT_VERTICALS = [
+  { id: "tiles_sanitary", name: "Tiles & Sanitaryware" },
+  { id: "plywood_veneer_laminates", name: "Plywood, Veneer & Laminates" },
+  { id: "hardware", name: "Architectural Hardware" },
+  { id: "electrical_lighting", name: "Electrical & Lighting" },
+  { id: "granite_stones", name: "Granite & Stones" },
+];
+
+const DEFAULT_STATES = [
+  "Karnataka",
+  "Maharashtra",
+  "Tamil Nadu",
+  "Telangana",
+  "Gujarat",
+  "Kerala",
+  "Delhi NCR",
 ];
 
 function splitList(raw: string): string[] {
@@ -48,24 +51,133 @@ export function CampaignBuilder({
   onLaunch,
   onOpenSettings,
 }: CampaignBuilderProps) {
-  const [name, setName] = useState("Commercial Solar Outreach");
+  const [tradeMode, setTradeMode] = useState(true);
+  const [name, setName] = useState("Karnataka Building Materials (15 Cr+)");
+
+  // Trade Intelligence state
+  const [catalog, setCatalog] = useState<TradeCatalog | null>(null);
+  const [stateName, setStateName] = useState("Karnataka");
+  const [selectedVerticals, setSelectedVerticals] = useState<string[]>([
+    "tiles_sanitary",
+    "plywood_veneer_laminates",
+  ]);
+  const [selectedTiers, setSelectedTiers] = useState<string[]>([
+    "tier1",
+    "tier2",
+    "tier3",
+  ]);
+  const [turnoverTarget, setTurnoverTarget] =
+    useState<TurnoverTarget>("enterprise_15cr");
+  const [includeBrands, setIncludeBrands] = useState(true);
+  const [includeHubs, setIncludeHubs] = useState(true);
+  const [planPreview, setPlanPreview] = useState<TradePlanResponse | null>(null);
+
+  // Classic Keyword state
   const [keywordsRaw, setKeywordsRaw] = useState("solar installer, commercial solar");
   const [locationsRaw, setLocationsRaw] = useState("Austin TX, Dallas TX");
   const [modifiersRaw, setModifiersRaw] = useState("commercial");
+
+  // Shared execution settings
   const [provider, setProvider] = useState<ProviderMode>("demo");
-  const [maxLeads, setMaxLeads] = useState(20);
+  const [maxLeads, setMaxLeads] = useState(40);
   const [enrichWebsites, setEnrichWebsites] = useState(true);
   const [verifyMx, setVerifyMx] = useState(true);
+
+  useEffect(() => {
+    api
+      .getIntelligenceCatalog()
+      .then(setCatalog)
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!tradeMode || !stateName.trim() || selectedVerticals.length === 0) return;
+    let cancelled = false;
+    api
+      .previewTradePlan({
+        state: stateName,
+        verticals: selectedVerticals,
+        tiers: selectedTiers.length ? selectedTiers : ["tier1"],
+        turnover_target: turnoverTarget,
+        include_brands: includeBrands,
+        include_hubs: includeHubs,
+        max_queries: 36,
+      })
+      .then((res) => {
+        if (!cancelled) setPlanPreview(res);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    tradeMode,
+    stateName,
+    selectedVerticals,
+    selectedTiers,
+    turnoverTarget,
+    includeBrands,
+    includeHubs,
+  ]);
+
+  const toggleVertical = (vid: string) => {
+    setSelectedVerticals((prev) =>
+      prev.includes(vid)
+        ? prev.length > 1
+          ? prev.filter((v) => v !== vid)
+          : prev
+        : [...prev, vid]
+    );
+  };
+
+  const toggleTier = (tier: string) => {
+    setSelectedTiers((prev) =>
+      prev.includes(tier)
+        ? prev.length > 1
+          ? prev.filter((t) => t !== tier)
+          : prev
+        : [...prev, tier]
+    );
+  };
 
   const selectedProvider = providers.find((p) => p.id === provider);
   const hasRuntimeKeys =
     provider === "demo" ||
-    (provider === "google_places" && Boolean(apiKeys.google_places_api_key || selectedProvider?.configured)) ||
-    (provider === "google_cse" && Boolean((apiKeys.google_cse_api_key && apiKeys.google_cse_cx) || selectedProvider?.configured)) ||
-    (provider === "serpapi" && Boolean(apiKeys.serpapi_key || selectedProvider?.configured));
+    (provider === "google_places" &&
+      Boolean(apiKeys.google_places_api_key || selectedProvider?.configured)) ||
+    (provider === "google_cse" &&
+      Boolean(
+        (apiKeys.google_cse_api_key && apiKeys.google_cse_cx) ||
+          selectedProvider?.configured
+      )) ||
+    (provider === "serpapi" &&
+      Boolean(apiKeys.serpapi_key || selectedProvider?.configured));
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (tradeMode) {
+      onLaunch({
+        name: name.trim() || `${stateName} Trade Campaign`,
+        keywords: [],
+        locations: [],
+        modifiers: [],
+        provider,
+        max_leads: maxLeads,
+        enrich_websites: enrichWebsites,
+        verify_mx: verifyMx,
+        api_keys: apiKeys,
+        trade_mode: true,
+        state: stateName.trim(),
+        verticals: selectedVerticals,
+        tiers: selectedTiers,
+        turnover_target: turnoverTarget,
+        include_brands: includeBrands,
+        include_hubs: includeHubs,
+        max_pages_per_query: 2,
+      });
+      return;
+    }
+
     const keywords = splitList(keywordsRaw);
     if (keywords.length === 0) return;
 
@@ -79,39 +191,59 @@ export function CampaignBuilder({
       enrich_websites: enrichWebsites,
       verify_mx: verifyMx,
       api_keys: apiKeys,
+      trade_mode: false,
+      max_pages_per_query: 2,
     });
   };
+
+  const verticalsList = catalog?.verticals ?? DEFAULT_VERTICALS;
+  const statesList = catalog?.states ?? DEFAULT_STATES;
+  const totalCities = planPreview
+    ? Object.values(planPreview.cities_by_tier).reduce((s, arr) => s + arr.length, 0)
+    : 0;
 
   return (
     <form
       onSubmit={handleSubmit}
       className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5 shadow-xl"
     >
-      <div className="mb-4 flex items-center justify-between">
+      <div className="mb-3 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <SlidersHorizontal className="h-4 w-4 text-indigo-400" />
           <h2 className="text-sm font-semibold text-white">Campaign Builder</h2>
         </div>
-        <span className="text-[11px] text-slate-400">Presets:</span>
-      </div>
 
-      <div className="mb-4 flex flex-wrap gap-1.5">
-        {PRESETS.map((preset) => (
+        {/* Mode Switcher */}
+        <div className="inline-flex rounded-lg border border-slate-700 bg-slate-950 p-0.5 text-[11px]">
           <button
-            key={preset.label}
             type="button"
             onClick={() => {
-              setName(preset.name);
-              setKeywordsRaw(preset.keywords);
-              setLocationsRaw(preset.locations);
-              setModifiersRaw(preset.modifiers);
+              setTradeMode(true);
+              setName("Karnataka Building Materials (15 Cr+)");
             }}
-            className="inline-flex items-center gap-1 rounded-md border border-slate-700/80 bg-slate-800/80 px-2.5 py-1 text-[11px] font-medium text-slate-300 transition hover:border-indigo-500/50 hover:text-white"
+            className={`rounded-md px-2.5 py-1 font-medium transition ${
+              tradeMode
+                ? "bg-indigo-600 text-white"
+                : "text-slate-400 hover:text-white"
+            }`}
           >
-            <Sparkles className="h-3 w-3 text-cyan-400" />
-            {preset.label}
+            Trade Hub Mode
           </button>
-        ))}
+          <button
+            type="button"
+            onClick={() => {
+              setTradeMode(false);
+              setName("Custom Keyword Outreach");
+            }}
+            className={`rounded-md px-2.5 py-1 font-medium transition ${
+              !tradeMode
+                ? "bg-indigo-600 text-white"
+                : "text-slate-400 hover:text-white"
+            }`}
+          >
+            Custom Keywords
+          </button>
+        </div>
       </div>
 
       <div className="space-y-3.5">
@@ -125,50 +257,219 @@ export function CampaignBuilder({
             onChange={(e) => setName(e.target.value)}
             required
             className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
-            placeholder="e.g. Texas Dental Clinics"
           />
         </div>
 
-        <div>
-          <label className="mb-1 block text-xs font-medium text-slate-300">
-            Seed Keywords <span className="text-slate-500">(comma or line separated)</span>
-          </label>
-          <textarea
-            rows={2}
-            value={keywordsRaw}
-            onChange={(e) => setKeywordsRaw(e.target.value)}
-            required
-            className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
-            placeholder="dental clinic, orthodontist"
-          />
-        </div>
+        {tradeMode ? (
+          <>
+            {/* Industry Verticals */}
+            <div>
+              <label className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-slate-300">
+                <Building2 className="h-3.5 w-3.5 text-cyan-400" />
+                Industry Verticals (multi-select for cross-matching)
+              </label>
+              <div className="flex flex-wrap gap-1.5">
+                {verticalsList.map((v) => {
+                  const active = selectedVerticals.includes(v.id);
+                  return (
+                    <button
+                      key={v.id}
+                      type="button"
+                      onClick={() => toggleVertical(v.id)}
+                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                        active
+                          ? "border-indigo-500 bg-indigo-500/20 text-indigo-200"
+                          : "border-slate-700/80 bg-slate-950/80 text-slate-400 hover:text-slate-200"
+                      }`}
+                    >
+                      {v.name}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-300">
-              Locations
-            </label>
-            <input
-              type="text"
-              value={locationsRaw}
-              onChange={(e) => setLocationsRaw(e.target.value)}
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
-              placeholder="Austin TX, Dallas TX"
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium text-slate-300">
-              Modifiers <span className="text-slate-500">(optional)</span>
-            </label>
-            <input
-              type="text"
-              value={modifiersRaw}
-              onChange={(e) => setModifiersRaw(e.target.value)}
-              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
-              placeholder="commercial, B2B"
-            />
-          </div>
-        </div>
+            {/* State + City Tiers */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-300">
+                  Target State / Region
+                </label>
+                <input
+                  list="leadforge-states"
+                  value={stateName}
+                  onChange={(e) => setStateName(e.target.value)}
+                  required
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-indigo-500 focus:outline-none"
+                  placeholder="Karnataka"
+                />
+                <datalist id="leadforge-states">
+                  {statesList.map((st) => (
+                    <option key={st} value={st} />
+                  ))}
+                </datalist>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-300">
+                  Scale / Turnover Proxy
+                </label>
+                <select
+                  value={turnoverTarget}
+                  onChange={(e) =>
+                    setTurnoverTarget(e.target.value as TurnoverTarget)
+                  }
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-indigo-500 focus:outline-none"
+                >
+                  <option value="enterprise_15cr">₹15 Cr+ (Luxury & Flagship)</option>
+                  <option value="wholesale">Wholesale & Distributors</option>
+                  <option value="all">All Dealers & Showrooms</option>
+                </select>
+              </div>
+            </div>
+
+            {/* City Tiers */}
+            <div>
+              <span className="mb-1.5 block text-xs font-medium text-slate-300">
+                City Tiers to Auto-Discover
+              </span>
+              <div className="grid grid-cols-3 gap-2">
+                {[
+                  { id: "tier1", label: "Tier 1" },
+                  { id: "tier2", label: "Tier 2" },
+                  { id: "tier3", label: "Tier 3" },
+                ].map((tier) => {
+                  const active = selectedTiers.includes(tier.id);
+                  return (
+                    <button
+                      key={tier.id}
+                      type="button"
+                      onClick={() => toggleTier(tier.id)}
+                      className={`rounded-lg border px-2 py-1.5 text-xs font-medium transition ${
+                        active
+                          ? "border-cyan-500/60 bg-cyan-500/15 text-cyan-200"
+                          : "border-slate-800 bg-slate-950 text-slate-400"
+                      }`}
+                    >
+                      {tier.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={includeHubs}
+                  onChange={(e) => setIncludeHubs(e.target.checked)}
+                  className="rounded accent-indigo-500"
+                />
+                Trade Hubs (e.g. Timber Yard)
+              </label>
+              <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={includeBrands}
+                  onChange={(e) => setIncludeBrands(e.target.checked)}
+                  className="rounded accent-indigo-500"
+                />
+                Brand Anchors
+              </label>
+            </div>
+
+            {/* Live Trade Intelligence Preview */}
+            {planPreview && (
+              <div className="rounded-xl border border-indigo-500/25 bg-slate-950/90 p-3 text-[11px]">
+                <div className="mb-1.5 flex items-center justify-between font-semibold text-indigo-300">
+                  <span className="flex items-center gap-1.5">
+                    <Compass className="h-3.5 w-3.5" />
+                    Auto-Mapped Intelligence (0 AI Tokens)
+                  </span>
+                  <span>{planPreview.total_queries} queries</span>
+                </div>
+                <div className="space-y-1 text-slate-300">
+                  <div className="flex items-start gap-1.5">
+                    <MapPin className="mt-0.5 h-3 w-3 shrink-0 text-cyan-400" />
+                    <span>
+                      <strong>{totalCities} Cities:</strong>{" "}
+                      {Object.values(planPreview.cities_by_tier)
+                        .flat()
+                        .slice(0, 6)
+                        .join(", ")}
+                      {totalCities > 6 ? ` +${totalCities - 6} more` : ""}
+                    </span>
+                  </div>
+                  {planPreview.hubs.length > 0 && (
+                    <div className="text-slate-400">
+                      <strong className="text-emerald-300">
+                        {planPreview.hubs.length} Famous Hubs:
+                      </strong>{" "}
+                      {planPreview.hubs
+                        .slice(0, 3)
+                        .map((h) => h.hub)
+                        .join(" • ")}
+                    </div>
+                  )}
+                  {planPreview.brands.length > 0 && (
+                    <div className="text-slate-400">
+                      <strong className="text-amber-300">Brands:</strong>{" "}
+                      {planPreview.brands.slice(0, 5).join(", ")}
+                      {planPreview.brands.length > 5
+                        ? ` +${planPreview.brands.length - 5}`
+                        : ""}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </>
+        ) : (
+          <>
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-300">
+                Seed Keywords{" "}
+                <span className="text-slate-500">(comma or line separated)</span>
+              </label>
+              <textarea
+                rows={2}
+                value={keywordsRaw}
+                onChange={(e) => setKeywordsRaw(e.target.value)}
+                required
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                placeholder="dental clinic, orthodontist"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-300">
+                  Locations
+                </label>
+                <input
+                  type="text"
+                  value={locationsRaw}
+                  onChange={(e) => setLocationsRaw(e.target.value)}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                  placeholder="Austin TX, Dallas TX"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-300">
+                  Modifiers <span className="text-slate-500">(optional)</span>
+                </label>
+                <input
+                  type="text"
+                  value={modifiersRaw}
+                  onChange={(e) => setModifiersRaw(e.target.value)}
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                  placeholder="commercial, B2B"
+                />
+              </div>
+            </div>
+          </>
+        )}
 
         <div>
           <div className="mb-1 flex items-center justify-between">
@@ -207,11 +508,6 @@ export function CampaignBuilder({
               </option>
             ))}
           </select>
-          {selectedProvider && (
-            <p className="mt-1 text-[11px] text-slate-400">
-              {selectedProvider.description}
-            </p>
-          )}
           {!hasRuntimeKeys && (
             <button
               type="button"
@@ -225,14 +521,14 @@ export function CampaignBuilder({
 
         <div>
           <div className="mb-1 flex items-center justify-between text-xs">
-            <span className="font-medium text-slate-300">Max Leads</span>
+            <span className="font-medium text-slate-300">Max Unique Leads</span>
             <span className="font-semibold text-indigo-300">{maxLeads}</span>
           </div>
           <input
             type="range"
-            min={5}
-            max={100}
-            step={5}
+            min={10}
+            max={300}
+            step={10}
             value={maxLeads}
             onChange={(e) => setMaxLeads(Number(e.target.value))}
             className="w-full accent-indigo-500"
@@ -265,7 +561,8 @@ export function CampaignBuilder({
           disabled={isSubmitting || !hasRuntimeKeys}
           className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-indigo-500/20 transition hover:from-indigo-500 hover:to-cyan-500 disabled:cursor-not-allowed disabled:opacity-50"
         >
-          <Play className="h-4 w-4 fill-current" />
+          <Sparkles className="h-4 w-4" />
+          <Play className="h-3.5 w-3.5 fill-current" />
           {isSubmitting ? "Launching Pipeline..." : "Launch 4-Cycle Scrape"}
         </button>
       </div>

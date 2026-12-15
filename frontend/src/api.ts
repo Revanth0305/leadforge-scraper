@@ -4,6 +4,9 @@ import type {
   CampaignSummary,
   CycleEvent,
   ProviderInfo,
+  TradeCatalog,
+  TradePlanResponse,
+  TurnoverTarget,
 } from "./types";
 
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -17,6 +20,22 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 
 export const api = {
   listProviders: () => requestJson<ProviderInfo[]>("/api/providers"),
+  getIntelligenceCatalog: () =>
+    requestJson<TradeCatalog>("/api/intelligence/catalog"),
+  previewTradePlan: (payload: {
+    state: string;
+    verticals: string[];
+    tiers: string[];
+    turnover_target: TurnoverTarget;
+    include_brands: boolean;
+    include_hubs: boolean;
+    max_queries?: number;
+  }) =>
+    requestJson<TradePlanResponse>("/api/intelligence/plan", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
   listCampaigns: () => requestJson<CampaignSummary[]>("/api/campaigns"),
   getCampaign: (id: string) => requestJson<CampaignDetail>(`/api/campaigns/${id}`),
   createCampaign: (payload: CampaignCreatePayload) =>

@@ -22,6 +22,9 @@ DIRECTORY_DOMAINS = {
     "thumbtack.com",
     "tripadvisor.com",
     "wikipedia.org",
+    "justdial.com",
+    "indiamart.com",
+    "sulekha.com",
 }
 
 
@@ -52,5 +55,6 @@ class DiscoveryProvider(ABC):
         self,
         expanded_query: ExpandedQuery,
         limit: int = 20,
+        max_pages: int = 1,
     ) -> list[RawDiscoveryLead]:
-        """Run a single expanded query and return discovered raw leads."""
+        """Run a single expanded query (optionally paginated) and return discovered raw leads."""

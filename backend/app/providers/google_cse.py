@@ -21,6 +21,7 @@ class GoogleCustomSearchProvider(DiscoveryProvider):
         self,
         expanded_query: ExpandedQuery,
         limit: int = 10,
+        max_pages: int = 1,
     ) -> list[RawDiscoveryLead]:
         if not self.api_key or not self.cx:
             raise ValueError("Google CSE API key and Search Engine ID (cx) are required.")

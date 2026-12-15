@@ -68,6 +68,10 @@ class Database:
                     review_count INTEGER,
                     social_links_json TEXT NOT NULL DEFAULT '{}',
                     summary TEXT NOT NULL DEFAULT '',
+                    trade_hub TEXT NOT NULL DEFAULT '',
+                    matched_brands_json TEXT NOT NULL DEFAULT '[]',
+                    matched_verticals_json TEXT NOT NULL DEFAULT '[]',
+                    scale_signal TEXT NOT NULL DEFAULT '',
                     score INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL,
                     FOREIGN KEY (campaign_id) REFERENCES campaigns(id) ON DELETE CASCADE
@@ -87,6 +91,20 @@ class Database:
                 );
                 """
             )
+            # Safe migration for existing SQLite databases created in Phase 1
+            existing_cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(leads)").fetchall()
+            }
+            migrations = {
+                "trade_hub": "TEXT NOT NULL DEFAULT ''",
+                "matched_brands_json": "TEXT NOT NULL DEFAULT '[]'",
+                "matched_verticals_json": "TEXT NOT NULL DEFAULT '[]'",
+                "scale_signal": "TEXT NOT NULL DEFAULT ''",
+            }
+            for col_name, col_def in migrations.items():
+                if col_name not in existing_cols:
+                    conn.execute(f"ALTER TABLE leads ADD COLUMN {col_name} {col_def}")
 
     def create_campaign(
         self,
@@ -161,8 +179,9 @@ class Database:
                     emails_json, primary_email, email_status, phones_json,
                     primary_phone, address, location_query, source_query,
                     provider, rating, review_count, social_links_json,
-                    summary, score, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    summary, trade_hub, matched_brands_json, matched_verticals_json,
+                    scale_signal, score, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 [
                     (
@@ -185,6 +204,10 @@ class Database:
                         lead.review_count,
                         json.dumps(lead.social_links),
                         lead.summary,
+                        lead.trade_hub,
+                        json.dumps(lead.matched_brands),
+                        json.dumps(lead.matched_verticals),
+                        lead.scale_signal,
                         lead.score,
                         lead.created_at,
                     )
@@ -272,6 +295,10 @@ class Database:
             review_count=row["review_count"],
             social_links=json.loads(row["social_links_json"]),
             summary=row["summary"],
+            trade_hub=row["trade_hub"],
+            matched_brands=json.loads(row["matched_brands_json"]),
+            matched_verticals=json.loads(row["matched_verticals_json"]),
+            scale_signal=row["scale_signal"],
             score=row["score"],
             created_at=row["created_at"],
         )

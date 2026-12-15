@@ -14,11 +14,20 @@ from fastapi.staticfiles import StaticFiles
 from app.config import settings
 from app.db import db
 from app.engine.pipeline import run_campaign_pipeline, stream_campaign_events
-from app.models import CampaignCreateRequest, CampaignDetail, CampaignSummary, ProviderInfo
+from app.intelligence.catalog import STATE_CITIES, VERTICAL_CATALOG
+from app.intelligence.planner import build_trade_intelligence_plan
+from app.models import (
+    CampaignCreateRequest,
+    CampaignDetail,
+    CampaignSummary,
+    ProviderInfo,
+    TradePlanRequest,
+    TradePlanResponse,
+)
 from app.providers import list_provider_info
 
 
-app = FastAPI(title=settings.app_name, version="1.0.0")
+app = FastAPI(title=settings.app_name, version="2.0.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -41,16 +50,58 @@ async def get_providers() -> list[ProviderInfo]:
     return list_provider_info()
 
 
+@app.get("/api/intelligence/catalog")
+async def get_intelligence_catalog() -> dict:
+    return {
+        "states": list(STATE_CITIES.keys()),
+        "verticals": [
+            {
+                "id": v.id,
+                "name": v.name,
+                "brands": list(v.brands),
+            }
+            for v in VERTICAL_CATALOG.values()
+        ],
+    }
+
+
+@app.post("/api/intelligence/plan", response_model=TradePlanResponse)
+async def preview_trade_plan(payload: TradePlanRequest) -> TradePlanResponse:
+    plan = build_trade_intelligence_plan(
+        state=payload.state,
+        vertical_ids=payload.verticals,
+        tiers=payload.tiers,
+        turnover_target=payload.turnover_target,
+        include_brands=payload.include_brands,
+        include_hubs=payload.include_hubs,
+        max_queries=payload.max_queries,
+    )
+    return TradePlanResponse(
+        state=plan.state,
+        verticals=plan.verticals,
+        cities_by_tier=plan.cities_by_tier,
+        hubs=plan.hubs,
+        brands=plan.brands,
+        scale_proxies=plan.scale_proxies,
+        sample_queries=[q.query for q in plan.queries],
+        total_queries=len(plan.queries),
+    )
+
+
 @app.post("/api/campaigns", response_model=CampaignSummary, status_code=201)
 async def create_campaign(payload: CampaignCreateRequest) -> CampaignSummary:
     campaign_id = uuid.uuid4().hex[:10]
+    stored_keywords = payload.keywords if payload.keywords else payload.verticals
+    stored_locations = payload.locations if payload.locations else ([payload.state] if payload.state else [])
+    stored_modifiers = payload.modifiers if payload.modifiers else ([payload.turnover_target] if payload.trade_mode else [])
+
     summary = db.create_campaign(
         campaign_id=campaign_id,
         name=payload.name.strip(),
         provider=payload.provider,
-        keywords=payload.keywords,
-        locations=payload.locations,
-        modifiers=payload.modifiers,
+        keywords=stored_keywords,
+        locations=stored_locations,
+        modifiers=stored_modifiers,
         max_leads=payload.max_leads,
     )
     task = asyncio.create_task(run_campaign_pipeline(campaign_id, payload, db))
@@ -122,6 +173,10 @@ async def export_campaign(
             "Business Name",
             "Category",
             "Score",
+            "Scale Signal",
+            "Trade Hub",
+            "Matched Brands",
+            "Matched Verticals",
             "Primary Email",
             "Email Status",
             "All Emails",
@@ -144,6 +199,10 @@ async def export_campaign(
                 lead.business_name,
                 lead.category,
                 lead.score,
+                lead.scale_signal,
+                lead.trade_hub,
+                "; ".join(lead.matched_brands),
+                "; ".join(lead.matched_verticals),
                 lead.primary_email,
                 lead.email_status,
                 "; ".join(lead.emails),

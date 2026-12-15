@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 
 import dns.resolver
 
+from app.intelligence.planner import detect_lead_intelligence_tags
 from app.models import EmailStatus, LeadRecord, RawDiscoveryLead
 from app.providers.base import extract_domain
 
@@ -37,6 +38,7 @@ def deduplicate_leads(raw_leads: list[RawDiscoveryLead]) -> list[RawDiscoveryLea
                 "website": existing.website or lead.website,
                 "address": existing.address or lead.address,
                 "summary": existing.summary or lead.summary,
+                "trade_hub": existing.trade_hub or lead.trade_hub,
                 "rating": existing.rating if existing.rating is not None else lead.rating,
                 "review_count": (
                     existing.review_count
@@ -88,8 +90,9 @@ async def validate_and_finalize_leads(
     campaign_id: str,
     raw_leads: list[RawDiscoveryLead],
     verify_mx: bool = True,
+    target_verticals: list[str] | None = None,
 ) -> list[LeadRecord]:
-    """Check MX deliverability, score leads, and build final LeadRecord rows."""
+    """Check MX deliverability, attach trade intelligence tags, score leads, and build LeadRecord rows."""
     mx_cache: dict[str, bool] = {}
 
     async def _resolve_mx(email_domain: str, is_demo: bool) -> EmailStatus:
@@ -122,6 +125,14 @@ async def validate_and_finalize_leads(
             social_links=raw.social_links,
         )
 
+        intel = detect_lead_intelligence_tags(
+            business_name=raw.business_name,
+            category=raw.category,
+            summary=raw.summary,
+            source_query=raw.source_query,
+            target_verticals=target_verticals or [],
+        )
+
         finalized.append(
             LeadRecord(
                 id=uuid.uuid4().hex[:12],
@@ -143,6 +154,10 @@ async def validate_and_finalize_leads(
                 review_count=raw.review_count,
                 social_links=raw.social_links,
                 summary=raw.summary,
+                trade_hub=raw.trade_hub or raw.location_query,
+                matched_brands=list(intel["matched_brands"]),  # type: ignore[arg-type]
+                matched_verticals=list(intel["matched_verticals"]),  # type: ignore[arg-type]
+                scale_signal=str(intel["scale_signal"]),
                 score=score,
                 created_at=now,
             )

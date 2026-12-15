@@ -9,7 +9,8 @@ import httpx
 from app.db import Database, db as default_db
 from app.enrichment.crawler import enrich_lead_from_website
 from app.enrichment.validator import deduplicate_leads, validate_and_finalize_leads
-from app.engine.matrix import expand_query_matrix
+from app.engine.matrix import ExpandedQuery, expand_query_matrix
+from app.intelligence.planner import build_trade_intelligence_plan
 from app.models import CampaignCreateRequest, CycleEvent, RawDiscoveryLead
 from app.providers import resolve_provider
 
@@ -75,68 +76,142 @@ async def run_campaign_pipeline(
         store.update_campaign(campaign_id, status="running")
 
         # ------------------------------------------------------------------
-        # CYCLE 1: Query Matrix Expansion
+        # CYCLE 1: Query Matrix / Trade & Geo Intelligence Expansion
         # ------------------------------------------------------------------
-        await emit(
-            cycle=1,
-            stage="matrix",
-            status="running",
-            message="Expanding seed keywords, locations, and modifiers into search matrix...",
-            progress=5,
-        )
-        queries = expand_query_matrix(
-            keywords=payload.keywords,
-            locations=payload.locations,
-            modifiers=payload.modifiers,
-            max_queries=30,
-        )
-        store.update_campaign(campaign_id, total_queries=len(queries))
-        await emit(
-            cycle=1,
-            stage="matrix",
-            status="done",
-            message=f"Generated {len(queries)} targeted search queries across {max(len(payload.locations), 1)} location(s).",
-            progress=18,
-            stats={"total_queries": len(queries), "sample_queries": [q.query for q in queries[:5]]},
-        )
+        queries: list[ExpandedQuery]
+        if payload.trade_mode:
+            await emit(
+                cycle=1,
+                stage="matrix",
+                status="running",
+                message=(
+                    f"Mapping Tier 1/2/3 cities & famous trade hubs for "
+                    f"{payload.state} ({len(payload.verticals)} vertical(s))..."
+                ),
+                progress=5,
+            )
+            plan = build_trade_intelligence_plan(
+                state=payload.state,
+                vertical_ids=payload.verticals,
+                tiers=payload.tiers,
+                turnover_target=payload.turnover_target,
+                include_brands=payload.include_brands,
+                include_hubs=payload.include_hubs,
+                max_queries=36,
+            )
+            queries = plan.queries
+            all_cities = [c for cities in plan.cities_by_tier.values() for c in cities]
+            store.update_campaign(
+                campaign_id,
+                total_queries=len(queries),
+            )
+            await emit(
+                cycle=1,
+                stage="matrix",
+                status="done",
+                message=(
+                    f"Mapped {len(all_cities)} cities, {len(plan.hubs)} trade hubs, "
+                    f"{len(plan.brands)} brand anchors -> {len(queries)} search sentences."
+                ),
+                progress=18,
+                stats={
+                    "total_queries": len(queries),
+                    "cities_by_tier": plan.cities_by_tier,
+                    "hubs_count": len(plan.hubs),
+                    "brands_count": len(plan.brands),
+                    "sample_queries": [q.query for q in queries[:5]],
+                },
+            )
+        else:
+            await emit(
+                cycle=1,
+                stage="matrix",
+                status="running",
+                message="Expanding seed keywords, locations, and modifiers into search matrix...",
+                progress=5,
+            )
+            queries = expand_query_matrix(
+                keywords=payload.keywords,
+                locations=payload.locations,
+                modifiers=payload.modifiers,
+                max_queries=30,
+            )
+            store.update_campaign(campaign_id, total_queries=len(queries))
+            await emit(
+                cycle=1,
+                stage="matrix",
+                status="done",
+                message=f"Generated {len(queries)} targeted search queries across {max(len(payload.locations), 1)} location(s).",
+                progress=18,
+                stats={
+                    "total_queries": len(queries),
+                    "sample_queries": [q.query for q in queries[:5]],
+                },
+            )
 
         # ------------------------------------------------------------------
-        # CYCLE 2: Google Discovery
+        # CYCLE 2: Concurrent Paginated Google Discovery
         # ------------------------------------------------------------------
         provider = resolve_provider(payload.provider, payload.api_keys)
         await emit(
             cycle=2,
             stage="discovery",
             status="running",
-            message=f"Starting Google discovery via '{payload.provider}' provider...",
+            message=(
+                f"Starting concurrent Google discovery via '{payload.provider}' "
+                f"(up to {payload.max_pages_per_query} page(s)/query)..."
+            ),
             progress=22,
             stats={"provider": payload.provider},
         )
 
         discovered: list[RawDiscoveryLead] = []
-        per_query_limit = max(5, min(20, payload.max_leads))
+        per_query_limit = max(10, min(60, payload.max_leads))
+        sem_discovery = asyncio.Semaphore(4)
+        completed_queries = 0
+        lock = asyncio.Lock()
 
-        for idx, eq in enumerate(queries, start=1):
-            if len(discovered) >= payload.max_leads:
-                break
-            batch = await provider.search(eq, limit=per_query_limit)
-            discovered.extend(batch)
-            progress = 22 + int((idx / max(len(queries), 1)) * 28)
-            await emit(
-                cycle=2,
-                stage="discovery",
-                status="running",
-                message=f"Query [{idx}/{len(queries)}] '{eq.query}' returned {len(batch)} candidates ({len(discovered)} total).",
-                progress=min(progress, 50),
-                stats={"query": eq.query, "batch_count": len(batch), "raw_total": len(discovered)},
-            )
+        async def _run_query(eq: ExpandedQuery) -> list[RawDiscoveryLead]:
+            nonlocal completed_queries
+            async with sem_discovery:
+                if len(discovered) >= payload.max_leads * 2:
+                    return []
+                batch = await provider.search(
+                    eq,
+                    limit=per_query_limit,
+                    max_pages=payload.max_pages_per_query,
+                )
+                async with lock:
+                    discovered.extend(batch)
+                    completed_queries += 1
+                    idx = completed_queries
+                    raw_total = len(discovered)
+                progress = 22 + int((idx / max(len(queries), 1)) * 28)
+                await emit(
+                    cycle=2,
+                    stage="discovery",
+                    status="running",
+                    message=(
+                        f"Query [{idx}/{len(queries)}] '{eq.query}' -> "
+                        f"{len(batch)} candidates ({raw_total} raw total)."
+                    ),
+                    progress=min(progress, 50),
+                    stats={
+                        "query": eq.query,
+                        "batch_count": len(batch),
+                        "raw_total": raw_total,
+                    },
+                )
+                return batch
+
+        await asyncio.gather(*(_run_query(eq) for eq in queries))
 
         deduped = deduplicate_leads(discovered)[: payload.max_leads]
         await emit(
             cycle=2,
             stage="discovery",
             status="done",
-            message=f"Discovery complete: {len(discovered)} raw hits narrowed to {len(deduped)} unique businesses.",
+            message=f"Discovery complete: {len(discovered)} raw hits synchronized into {len(deduped)} unique businesses.",
             progress=52,
             stats={"raw_total": len(discovered), "unique_leads": len(deduped)},
         )
@@ -183,10 +258,10 @@ async def run_campaign_pipeline(
                 cycle=3,
                 stage="enrichment",
                 status="running",
-                message="Extracting structured contact profiles & social links...",
+                message="Extracting structured contact profiles, brand signals & social links...",
                 progress=68,
             )
-            await asyncio.sleep(0.35)
+            await asyncio.sleep(0.25)
             enriched = deduped
 
         email_hits = sum(1 for item in enriched if item.emails)
@@ -200,19 +275,20 @@ async def run_campaign_pipeline(
         )
 
         # ------------------------------------------------------------------
-        # CYCLE 4: MX Validation, Scoring & Persistence
+        # CYCLE 4: MX Validation, Trade Tagging, Scoring & Persistence
         # ------------------------------------------------------------------
         await emit(
             cycle=4,
             stage="validation",
             status="running",
-            message="Validating email MX records, scoring reachability, and saving leads...",
+            message="Validating email MX records, tagging brand/scale signals, and saving leads...",
             progress=88,
         )
         final_leads = await validate_and_finalize_leads(
             campaign_id=campaign_id,
             raw_leads=enriched,
             verify_mx=payload.verify_mx,
+            target_verticals=payload.verticals,
         )
         store.save_leads(final_leads)
 
@@ -232,7 +308,7 @@ async def run_campaign_pipeline(
             stage="complete",
             status="done",
             message=(
-                f"Campaign finished! Saved {len(final_leads)} leads "
+                f"Campaign finished! Saved {len(final_leads)} unique leads "
                 f"({emails_found} emails, {mx_verified} MX-verified)."
             ),
             progress=100,

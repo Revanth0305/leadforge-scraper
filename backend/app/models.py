@@ -2,12 +2,13 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import Any, Literal
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 ProviderMode = Literal["demo", "google_places", "google_cse", "serpapi"]
 EmailStatus = Literal["verified_mx", "no_mx", "unverified", "none"]
 CampaignStatus = Literal["queued", "running", "completed", "failed"]
+TurnoverTarget = Literal["enterprise_15cr", "wholesale", "all"]
 
 
 class RuntimeApiKeys(BaseModel):
@@ -19,14 +20,32 @@ class RuntimeApiKeys(BaseModel):
 
 class CampaignCreateRequest(BaseModel):
     name: str = Field(default="Untitled Lead Campaign", min_length=1, max_length=120)
-    keywords: list[str] = Field(..., min_length=1)
+    keywords: list[str] = Field(default_factory=list)
     locations: list[str] = Field(default_factory=list)
     modifiers: list[str] = Field(default_factory=list)
     provider: ProviderMode = "demo"
-    max_leads: int = Field(default=25, ge=1, le=200)
+    max_leads: int = Field(default=30, ge=1, le=500)
     enrich_websites: bool = True
     verify_mx: bool = True
     api_keys: RuntimeApiKeys | None = None
+
+    # Phase 2: Trade & Geo Intelligence Mode
+    trade_mode: bool = False
+    state: str = ""
+    verticals: list[str] = Field(default_factory=list)
+    tiers: list[str] = Field(default_factory=lambda: ["tier1", "tier2", "tier3"])
+    turnover_target: TurnoverTarget = "enterprise_15cr"
+    include_brands: bool = True
+    include_hubs: bool = True
+    max_pages_per_query: int = Field(default=2, ge=1, le=3)
+
+    @model_validator(mode="after")
+    def validate_inputs(self) -> "CampaignCreateRequest":
+        if not self.trade_mode and not [k for k in self.keywords if k.strip()]:
+            raise ValueError("Provide at least one keyword or enable Trade Intelligence Mode.")
+        if self.trade_mode and not self.state.strip():
+            raise ValueError("State / Region is required in Trade Intelligence Mode.")
+        return self
 
 
 class RawDiscoveryLead(BaseModel):
@@ -44,6 +63,7 @@ class RawDiscoveryLead(BaseModel):
     review_count: int | None = None
     social_links: dict[str, str] = Field(default_factory=dict)
     summary: str = ""
+    trade_hub: str = ""
 
 
 class LeadRecord(BaseModel):
@@ -66,6 +86,10 @@ class LeadRecord(BaseModel):
     review_count: int | None = None
     social_links: dict[str, str] = Field(default_factory=dict)
     summary: str = ""
+    trade_hub: str = ""
+    matched_brands: list[str] = Field(default_factory=list)
+    matched_verticals: list[str] = Field(default_factory=list)
+    scale_signal: str = ""
     score: int = 0
     created_at: str
 
@@ -110,3 +134,24 @@ class ProviderInfo(BaseModel):
     description: str
     configured: bool
     requires_keys: list[str]
+
+
+class TradePlanRequest(BaseModel):
+    state: str = Field(default="Karnataka", min_length=1)
+    verticals: list[str] = Field(default_factory=lambda: ["tiles_sanitary"])
+    tiers: list[str] = Field(default_factory=lambda: ["tier1", "tier2", "tier3"])
+    turnover_target: TurnoverTarget = "enterprise_15cr"
+    include_brands: bool = True
+    include_hubs: bool = True
+    max_queries: int = Field(default=30, ge=5, le=60)
+
+
+class TradePlanResponse(BaseModel):
+    state: str
+    verticals: list[str]
+    cities_by_tier: dict[str, list[str]]
+    hubs: list[dict[str, str]]
+    brands: list[str]
+    scale_proxies: list[str]
+    sample_queries: list[str]
+    total_queries: int

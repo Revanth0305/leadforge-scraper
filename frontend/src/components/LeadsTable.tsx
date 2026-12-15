@@ -4,6 +4,7 @@ import {
   Download,
   ExternalLink,
   Mail,
+  MapPin,
   Phone,
   Search,
   ShieldAlert,
@@ -34,6 +35,8 @@ export function LeadsTable({ campaignId, leads, onSelectLead }: LeadsTableProps)
         lead.domain.toLowerCase().includes(q) ||
         lead.primary_email.toLowerCase().includes(q) ||
         lead.category.toLowerCase().includes(q) ||
+        lead.trade_hub.toLowerCase().includes(q) ||
+        lead.matched_brands.some((b) => b.toLowerCase().includes(q)) ||
         lead.address.toLowerCase().includes(q)
       );
     });
@@ -41,16 +44,16 @@ export function LeadsTable({ campaignId, leads, onSelectLead }: LeadsTableProps)
 
   const emailCount = leads.filter((l) => Boolean(l.primary_email)).length;
   const mxCount = leads.filter((l) => l.email_status === "verified_mx").length;
-  const avgScore = leads.length
-    ? Math.round(leads.reduce((sum, l) => sum + l.score, 0) / leads.length)
-    : 0;
+  const enterpriseCount = leads.filter((l) =>
+    l.scale_signal.includes("15 Cr+")
+  ).length;
 
   return (
     <div className="space-y-4">
       {/* KPI Cards */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-          <div className="text-xs text-slate-400">Total Leads</div>
+          <div className="text-xs text-slate-400">Unique Leads</div>
           <div className="mt-1 text-2xl font-bold text-white">{leads.length}</div>
         </div>
         <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
@@ -62,8 +65,8 @@ export function LeadsTable({ campaignId, leads, onSelectLead }: LeadsTableProps)
           <div className="mt-1 text-2xl font-bold text-emerald-300">{mxCount}</div>
         </div>
         <div className="rounded-xl border border-slate-800 bg-slate-900/70 p-4">
-          <div className="text-xs text-slate-400">Avg Lead Score</div>
-          <div className="mt-1 text-2xl font-bold text-indigo-300">{avgScore}/100</div>
+          <div className="text-xs text-slate-400">₹15 Cr+ Proxy</div>
+          <div className="mt-1 text-2xl font-bold text-amber-300">{enterpriseCount}</div>
         </div>
       </div>
 
@@ -76,7 +79,7 @@ export function LeadsTable({ campaignId, leads, onSelectLead }: LeadsTableProps)
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Filter by business, domain, email, or city..."
+              placeholder="Filter by showroom, hub, brand, email, or city..."
               className="w-full rounded-lg border border-slate-700 bg-slate-950 py-2 pl-9 pr-3 text-xs text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
             />
           </div>
@@ -108,7 +111,7 @@ export function LeadsTable({ campaignId, leads, onSelectLead }: LeadsTableProps)
                   className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/20"
                 >
                   <Download className="h-3.5 w-3.5" />
-                  CSV
+                  Excel / CSV
                 </a>
                 <a
                   href={api.exportUrl(campaignId, "json")}
@@ -133,7 +136,8 @@ export function LeadsTable({ campaignId, leads, onSelectLead }: LeadsTableProps)
             <table className="w-full text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-800 bg-slate-950/60 text-[11px] uppercase tracking-wider text-slate-400">
-                  <th className="px-4 py-3 font-medium">Business</th>
+                  <th className="px-4 py-3 font-medium">Showroom / Business</th>
+                  <th className="px-4 py-3 font-medium">Hub & Signals</th>
                   <th className="px-4 py-3 font-medium">Primary Email</th>
                   <th className="px-4 py-3 font-medium">Phone</th>
                   <th className="px-4 py-3 font-medium">Rating</th>
@@ -151,7 +155,7 @@ export function LeadsTable({ campaignId, leads, onSelectLead }: LeadsTableProps)
                       <div className="font-semibold text-white">
                         {lead.business_name}
                       </div>
-                      <div className="mt-0.5 flex items-center gap-2 text-[11px] text-slate-400">
+                      <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
                         <span>{lead.category || "Business"}</span>
                         {lead.website && (
                           <a
@@ -165,6 +169,32 @@ export function LeadsTable({ campaignId, leads, onSelectLead }: LeadsTableProps)
                             <ExternalLink className="h-2.5 w-2.5" />
                           </a>
                         )}
+                      </div>
+                    </td>
+
+                    <td className="px-4 py-3">
+                      <div className="flex flex-col gap-1">
+                        {lead.trade_hub && (
+                          <span className="inline-flex items-center gap-1 text-[11px] text-slate-300">
+                            <MapPin className="h-3 w-3 text-cyan-400" />
+                            {lead.trade_hub}
+                          </span>
+                        )}
+                        <div className="flex flex-wrap gap-1">
+                          {lead.scale_signal.includes("15 Cr+") && (
+                            <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-300">
+                              ₹15 Cr+ Proxy
+                            </span>
+                          )}
+                          {lead.matched_brands.slice(0, 2).map((b) => (
+                            <span
+                              key={b}
+                              className="rounded bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-medium text-indigo-300"
+                            >
+                              {b}
+                            </span>
+                          ))}
+                        </div>
                       </div>
                     </td>
 

@@ -26,19 +26,23 @@ _BRAND_PREFIXES = [
     "Oakridge",
     "Meridian",
     "Keystone",
+    "Nandi",
+    "Cauvery",
+    "Deccan",
+    "Vijaya",
 ]
 
 _BRAND_SUFFIXES = [
-    "Group",
-    "Solutions",
-    "Partners",
+    "Luxury Galleria",
+    "Experience Centre",
+    "Flagship Studio",
+    "Enterprises",
     "Associates",
-    "Studio",
-    "Works",
-    "Co.",
-    "Pro",
-    "Labs",
-    "Services",
+    "Trading Co.",
+    "Buildmart",
+    "Distributors",
+    "Showroom",
+    "Solutions",
 ]
 
 
@@ -51,17 +55,18 @@ class DemoDiscoveryProvider(DiscoveryProvider):
         self,
         expanded_query: ExpandedQuery,
         limit: int = 20,
+        max_pages: int = 1,
     ) -> list[RawDiscoveryLead]:
-        await asyncio.sleep(0.25)
+        await asyncio.sleep(0.15)
 
         seed = int(hashlib.sha256(expanded_query.query.encode("utf-8")).hexdigest()[:8], 16)
         rng = random.Random(seed)
 
         kw_title = expanded_query.keyword.strip().title()
-        loc_label = expanded_query.location.strip() or "United States"
+        loc_label = expanded_query.location.strip() or "Karnataka"
         loc_slug = "".join(ch for ch in loc_label.lower() if ch.isalnum())[:8]
 
-        count = min(limit, rng.randint(5, 8))
+        count = min(limit, rng.randint(4, 7))
         leads: list[RawDiscoveryLead] = []
 
         prefixes = rng.sample(_BRAND_PREFIXES, k=min(count, len(_BRAND_PREFIXES)))
@@ -76,16 +81,37 @@ class DemoDiscoveryProvider(DiscoveryProvider):
             website = f"https://{domain}"
 
             has_email = rng.random() > 0.15
-            email_prefix = rng.choice(["hello", "sales", "contact", "info", "team"])
+            email_prefix = rng.choice(["hello", "sales", "contact", "info", "projects"])
             emails = [f"{email_prefix}@{domain}"] if has_email else []
 
-            area = rng.randint(210, 919)
-            mid = rng.randint(200, 899)
-            end = rng.randint(1000, 9999)
-            phone = f"+1 ({area}) {mid}-{end}"
+            is_indian_loc = any(
+                token in expanded_query.query.lower()
+                for token in (
+                    "karnataka",
+                    "bengaluru",
+                    "mysuru",
+                    "mangaluru",
+                    "hubballi",
+                    "belagavi",
+                    "timber yard",
+                    "jigani",
+                    "peenya",
+                    "maharashtra",
+                    "tamil nadu",
+                    "telangana",
+                    "gujarat",
+                )
+            )
+            if is_indian_loc:
+                phone = f"+91 80 {rng.randint(2200, 4999)} {rng.randint(1000, 9999)}"
+                street = f"#{rng.randint(12, 480)}, {loc_label}"
+            else:
+                phone = f"+1 ({rng.randint(210, 919)}) {rng.randint(200, 899)}-{rng.randint(1000, 9999)}"
+                street = f"{rng.randint(100, 4800)} Market St, {loc_label}"
 
             rating = round(rng.uniform(4.1, 5.0), 1)
-            reviews = rng.randint(14, 340)
+            reviews = rng.randint(28, 620)
+            mod_text = f" ({expanded_query.modifier})" if expanded_query.modifier else ""
 
             leads.append(
                 RawDiscoveryLead(
@@ -95,7 +121,7 @@ class DemoDiscoveryProvider(DiscoveryProvider):
                     domain=domain,
                     phones=[phone],
                     emails=emails,
-                    address=f"{rng.randint(100, 4800)} Market St, {loc_label}",
+                    address=street,
                     location_query=expanded_query.location,
                     source_query=expanded_query.query,
                     provider="demo",
@@ -104,9 +130,10 @@ class DemoDiscoveryProvider(DiscoveryProvider):
                     social_links={
                         "linkedin": f"https://linkedin.com/company/{domain_base}",
                     },
+                    trade_hub=expanded_query.location,
                     summary=(
-                        f"[Demo Lead] {business_name} provides {expanded_query.keyword} "
-                        f"services in {loc_label}."
+                        f"[Demo Lead] {business_name} is a {expanded_query.keyword} "
+                        f"showroom{mod_text} located in {loc_label}."
                     ),
                 )
             )

@@ -20,6 +20,7 @@ class SerpApiProvider(DiscoveryProvider):
         self,
         expanded_query: ExpandedQuery,
         limit: int = 20,
+        max_pages: int = 1,
     ) -> list[RawDiscoveryLead]:
         if not self.api_key:
             raise ValueError("SerpAPI key is required for serpapi provider.")
