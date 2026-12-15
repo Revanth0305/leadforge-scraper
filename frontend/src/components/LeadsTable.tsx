@@ -106,20 +106,22 @@ export function LeadsTable({ campaignId, leads, onSelectLead }: LeadsTableProps)
 
             {campaignId && leads.length > 0 && (
               <>
-                <a
-                  href={api.exportUrl(campaignId, "csv")}
+                <button
+                  type="button"
+                  onClick={() => api.triggerExport(campaignId, "csv")}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-3 py-1.5 text-xs font-medium text-emerald-300 transition hover:bg-emerald-500/20"
                 >
                   <Download className="h-3.5 w-3.5" />
                   Excel / CSV
-                </a>
-                <a
-                  href={api.exportUrl(campaignId, "json")}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => api.triggerExport(campaignId, "json")}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700"
                 >
                   <Download className="h-3.5 w-3.5" />
                   JSON
-                </a>
+                </button>
               </>
             )}
           </div>

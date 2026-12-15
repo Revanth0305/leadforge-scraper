@@ -1,3 +1,4 @@
+import { staticFallback } from "./localFallback";
 import type {
   CampaignCreatePayload,
   CampaignDetail,
@@ -10,6 +11,11 @@ import type {
 } from "./types";
 
 const BACKEND_URL_STORAGE_KEY = "leadforge_backend_base_url";
+let usingStaticFallback = false;
+
+export function isStaticFallbackActive(): boolean {
+  return usingStaticFallback;
+}
 
 export function getBackendBaseUrl(): string {
   try {
@@ -22,6 +28,7 @@ export function getBackendBaseUrl(): string {
 }
 
 export function setBackendBaseUrl(url: string): void {
+  usingStaticFallback = false;
   try {
     const cleaned = url.trim().replace(/\/$/, "");
     if (cleaned) {
@@ -38,19 +45,48 @@ function apiUrl(path: string): string {
   return `${getBackendBaseUrl()}${path}`;
 }
 
-async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(apiUrl(path), init);
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(text || `HTTP ${res.status}`);
+async function requestJsonWithFallback<T>(
+  path: string,
+  init: RequestInit | undefined,
+  fallbackFn: () => T
+): Promise<T> {
+  try {
+    const res = await fetch(apiUrl(path), init);
+    const contentType = res.headers.get("content-type") || "";
+    if (!res.ok) {
+      if (res.status === 404 && !getBackendBaseUrl()) {
+        usingStaticFallback = true;
+        return fallbackFn();
+      }
+      const text = await res.text();
+      throw new Error(text || `HTTP ${res.status}`);
+    }
+    if (!contentType.includes("application/json")) {
+      usingStaticFallback = true;
+      return fallbackFn();
+    }
+    usingStaticFallback = false;
+    return (await res.json()) as T;
+  } catch {
+    if (!getBackendBaseUrl()) {
+      usingStaticFallback = true;
+      return fallbackFn();
+    }
+    throw new Error("Unable to reach configured Backend API URL.");
   }
-  return (await res.json()) as T;
 }
 
 export const api = {
-  listProviders: () => requestJson<ProviderInfo[]>("/api/providers"),
+  listProviders: () =>
+    requestJsonWithFallback<ProviderInfo[]>("/api/providers", undefined, () =>
+      staticFallback.listProviders()
+    ),
   getIntelligenceCatalog: () =>
-    requestJson<TradeCatalog>("/api/intelligence/catalog"),
+    requestJsonWithFallback<TradeCatalog>(
+      "/api/intelligence/catalog",
+      undefined,
+      () => staticFallback.getCatalog()
+    ),
   previewTradePlan: (payload: {
     state: string;
     verticals: string[];
@@ -61,30 +97,79 @@ export const api = {
     custom_proxies?: string[];
     max_queries?: number;
   }) =>
-    requestJson<TradePlanResponse>("/api/intelligence/plan", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }),
-  listCampaigns: () => requestJson<CampaignSummary[]>("/api/campaigns"),
-  getCampaign: (id: string) => requestJson<CampaignDetail>(`/api/campaigns/${id}`),
+    requestJsonWithFallback<TradePlanResponse>(
+      "/api/intelligence/plan",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      },
+      () => staticFallback.previewTradePlan(payload)
+    ),
+  listCampaigns: () =>
+    requestJsonWithFallback<CampaignSummary[]>(
+      "/api/campaigns",
+      undefined,
+      () => staticFallback.listCampaigns()
+    ),
+  getCampaign: async (id: string): Promise<CampaignDetail> => {
+    if (usingStaticFallback) {
+      const local = staticFallback.getCampaign(id);
+      if (!local) throw new Error("Campaign not found");
+      return local;
+    }
+    return requestJsonWithFallback<CampaignDetail>(
+      `/api/campaigns/${id}`,
+      undefined,
+      () => {
+        const local = staticFallback.getCampaign(id);
+        if (!local) throw new Error("Campaign not found");
+        return local;
+      }
+    );
+  },
   createCampaign: (payload: CampaignCreatePayload) =>
-    requestJson<CampaignSummary>("/api/campaigns", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
-    }),
+    requestJsonWithFallback<CampaignSummary>(
+      "/api/campaigns",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      },
+      () => staticFallback.createAndRunCampaign(payload).summary
+    ),
   deleteCampaign: (id: string) =>
-    requestJson<{ deleted: boolean }>(`/api/campaigns/${id}`, {
-      method: "DELETE",
-    }),
+    requestJsonWithFallback<{ deleted: boolean }>(
+      `/api/campaigns/${id}`,
+      { method: "DELETE" },
+      () => {
+        staticFallback.deleteCampaign(id);
+        return { deleted: true };
+      }
+    ),
   exportUrl: (id: string, format: "csv" | "json") =>
     apiUrl(`/api/campaigns/${id}/export?format=${format}`),
+  triggerExport: (id: string, format: "csv" | "json") => {
+    if (usingStaticFallback) {
+      staticFallback.downloadExport(id, format);
+      return;
+    }
+    window.location.href = apiUrl(`/api/campaigns/${id}/export?format=${format}`);
+  },
   subscribeEvents: (
     id: string,
     onEvent: (event: CycleEvent) => void,
     onDone: () => void
   ): (() => void) => {
+    if (usingStaticFallback) {
+      const detail = staticFallback.getCampaign(id);
+      const timer = setTimeout(() => {
+        detail?.events.forEach((ev) => onEvent(ev));
+        onDone();
+      }, 150);
+      return () => clearTimeout(timer);
+    }
+
     const es = new EventSource(apiUrl(`/api/campaigns/${id}/events`));
     es.onmessage = (msg) => {
       try {
