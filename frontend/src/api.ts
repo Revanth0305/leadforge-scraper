@@ -29,6 +29,7 @@ export const api = {
     turnover_target: TurnoverTarget;
     include_brands: boolean;
     include_hubs: boolean;
+    custom_proxies?: string[];
     max_queries?: number;
   }) =>
     requestJson<TradePlanResponse>("/api/intelligence/plan", {

@@ -131,6 +131,8 @@ async def validate_and_finalize_leads(
             summary=raw.summary,
             source_query=raw.source_query,
             target_verticals=target_verticals or [],
+            rating=raw.rating,
+            review_count=raw.review_count,
         )
 
         finalized.append(

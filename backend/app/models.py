@@ -24,7 +24,7 @@ class CampaignCreateRequest(BaseModel):
     locations: list[str] = Field(default_factory=list)
     modifiers: list[str] = Field(default_factory=list)
     provider: ProviderMode = "demo"
-    max_leads: int = Field(default=30, ge=1, le=500)
+    max_leads: int = Field(default=50, ge=1, le=5000)
     enrich_websites: bool = True
     verify_mx: bool = True
     api_keys: RuntimeApiKeys | None = None
@@ -37,6 +37,7 @@ class CampaignCreateRequest(BaseModel):
     turnover_target: TurnoverTarget = "enterprise_15cr"
     include_brands: bool = True
     include_hubs: bool = True
+    custom_proxies: list[str] = Field(default_factory=list)
     max_pages_per_query: int = Field(default=2, ge=1, le=3)
 
     @model_validator(mode="after")
@@ -143,7 +144,8 @@ class TradePlanRequest(BaseModel):
     turnover_target: TurnoverTarget = "enterprise_15cr"
     include_brands: bool = True
     include_hubs: bool = True
-    max_queries: int = Field(default=30, ge=5, le=60)
+    custom_proxies: list[str] = Field(default_factory=list)
+    max_queries: int = Field(default=80, ge=5, le=250)
 
 
 class TradePlanResponse(BaseModel):
@@ -154,4 +156,5 @@ class TradePlanResponse(BaseModel):
     brands: list[str]
     scale_proxies: list[str]
     sample_queries: list[str]
+    queries_detail: list[dict[str, str]] = Field(default_factory=list)
     total_queries: int

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { CampaignBuilder } from "./components/CampaignBuilder";
 import { CampaignHistory } from "./components/CampaignHistory";
@@ -6,6 +6,7 @@ import { CycleMonitor } from "./components/CycleMonitor";
 import { Header } from "./components/Header";
 import { LeadDrawer } from "./components/LeadDrawer";
 import { LeadsTable } from "./components/LeadsTable";
+import { QueryInspector } from "./components/QueryInspector";
 import { SettingsModal } from "./components/SettingsModal";
 import type {
   CampaignCreatePayload,
@@ -14,7 +15,9 @@ import type {
   CycleEvent,
   LeadRecord,
   ProviderInfo,
+  QueryDetailItem,
   RuntimeApiKeys,
+  TradePlanResponse,
 } from "./types";
 
 const STORAGE_KEY = "leadforge_runtime_api_keys";
@@ -40,6 +43,7 @@ export function App() {
   const [campaigns, setCampaigns] = useState<CampaignSummary[]>([]);
   const [activeCampaign, setActiveCampaign] = useState<CampaignDetail | null>(null);
   const [liveEvents, setLiveEvents] = useState<CycleEvent[]>([]);
+  const [planPreview, setPlanPreview] = useState<TradePlanResponse | null>(null);
   const [selectedLead, setSelectedLead] = useState<LeadRecord | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [apiKeys, setApiKeys] = useState<RuntimeApiKeys>(loadStoredKeys);
@@ -74,21 +78,6 @@ export function App() {
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const handleSelectCampaign = async (id: string) => {
-    unsubRef.current?.();
-    setErrorBanner("");
-    try {
-      const detail = await api.getCampaign(id);
-      setActiveCampaign(detail);
-      setLiveEvents(detail.events);
-      if (detail.status === "queued" || detail.status === "running") {
-        subscribeToCampaign(id);
-      }
-    } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : "Failed to load campaign.");
-    }
-  };
-
   const subscribeToCampaign = (id: string) => {
     unsubRef.current?.();
     setLiveEvents([]);
@@ -119,6 +108,21 @@ export function App() {
         }
       }
     );
+  };
+
+  const handleSelectCampaign = async (id: string) => {
+    unsubRef.current?.();
+    setErrorBanner("");
+    try {
+      const detail = await api.getCampaign(id);
+      setActiveCampaign(detail);
+      setLiveEvents(detail.events);
+      if (detail.status === "queued" || detail.status === "running") {
+        subscribeToCampaign(id);
+      }
+    } catch (err) {
+      setErrorBanner(err instanceof Error ? err.message : "Failed to load campaign.");
+    }
   };
 
   const handleLaunch = async (payload: CampaignCreatePayload) => {
@@ -160,6 +164,40 @@ export function App() {
       apiKeys.serpapi_key
   );
 
+  // Show live preview queries while configuring, or executed queries from Cycle 1 when inspecting a run
+  const inspectorData = useMemo(() => {
+    const matrixDone = liveEvents.find(
+      (ev) => ev.cycle === 1 && ev.stage === "matrix" && ev.status === "done"
+    );
+    const runQueries = matrixDone?.stats?.queries as QueryDetailItem[] | undefined;
+    if (runQueries && runQueries.length > 0) {
+      const citiesObj = matrixDone?.stats?.cities_by_tier as
+        | Record<string, string[]>
+        | undefined;
+      const cityCount = citiesObj
+        ? Object.values(citiesObj).reduce((s, arr) => s + arr.length, 0)
+        : 0;
+      return {
+        queries: runQueries,
+        scaleProxies: planPreview?.scale_proxies ?? [],
+        hubCount: Number(matrixDone?.stats?.hubs_count ?? 0),
+        cityCount,
+        isFromRun: true,
+      };
+    }
+
+    const previewCityCount = planPreview
+      ? Object.values(planPreview.cities_by_tier).reduce((s, arr) => s + arr.length, 0)
+      : 0;
+    return {
+      queries: planPreview?.queries_detail ?? [],
+      scaleProxies: planPreview?.scale_proxies ?? [],
+      hubCount: planPreview?.hubs.length ?? 0,
+      cityCount: previewCityCount,
+      isFromRun: false,
+    };
+  }, [liveEvents, planPreview]);
+
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100">
       <Header
@@ -183,6 +221,7 @@ export function App() {
               isSubmitting={isSubmitting}
               onLaunch={handleLaunch}
               onOpenSettings={() => setSettingsOpen(true)}
+              onPlanPreviewChange={setPlanPreview}
             />
             <CampaignHistory
               campaigns={campaigns}
@@ -192,12 +231,19 @@ export function App() {
             />
           </div>
 
-          {/* Right Column: Cycle Monitor + Leads Workspace */}
+          {/* Right Column: Cycle Monitor + Query Sentences Inspector + Leads Workspace */}
           <div className="space-y-6 lg:col-span-8">
             <CycleMonitor
               campaignName={activeCampaign?.name}
               status={activeCampaign?.status}
               events={liveEvents}
+            />
+            <QueryInspector
+              queries={inspectorData.queries}
+              scaleProxies={inspectorData.scaleProxies}
+              hubCount={inspectorData.hubCount}
+              cityCount={inspectorData.cityCount}
+              isFromRun={inspectorData.isFromRun}
             />
             <LeadsTable
               campaignId={activeCampaign?.id}

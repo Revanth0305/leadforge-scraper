@@ -97,7 +97,15 @@ export interface CampaignCreatePayload {
   turnover_target?: TurnoverTarget;
   include_brands?: boolean;
   include_hubs?: boolean;
+  custom_proxies?: string[];
   max_pages_per_query?: number;
+}
+
+export interface QueryDetailItem {
+  keyword: string;
+  location: string;
+  modifier: string;
+  query: string;
 }
 
 export interface TradeVerticalInfo {
@@ -119,5 +127,6 @@ export interface TradePlanResponse {
   brands: string[];
   scale_proxies: string[];
   sample_queries: string[];
+  queries_detail: QueryDetailItem[];
   total_queries: number;
 }

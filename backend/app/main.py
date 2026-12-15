@@ -74,6 +74,7 @@ async def preview_trade_plan(payload: TradePlanRequest) -> TradePlanResponse:
         turnover_target=payload.turnover_target,
         include_brands=payload.include_brands,
         include_hubs=payload.include_hubs,
+        custom_proxies=payload.custom_proxies,
         max_queries=payload.max_queries,
     )
     return TradePlanResponse(
@@ -84,6 +85,15 @@ async def preview_trade_plan(payload: TradePlanRequest) -> TradePlanResponse:
         brands=plan.brands,
         scale_proxies=plan.scale_proxies,
         sample_queries=[q.query for q in plan.queries],
+        queries_detail=[
+            {
+                "keyword": q.keyword,
+                "location": q.location,
+                "modifier": q.modifier,
+                "query": q.query,
+            }
+            for q in plan.queries
+        ],
         total_queries=len(plan.queries),
     )
 

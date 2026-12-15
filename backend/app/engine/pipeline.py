@@ -90,6 +90,7 @@ async def run_campaign_pipeline(
                 ),
                 progress=5,
             )
+            query_budget = min(250, max(36, (payload.max_leads // 15) + 12))
             plan = build_trade_intelligence_plan(
                 state=payload.state,
                 vertical_ids=payload.verticals,
@@ -97,7 +98,8 @@ async def run_campaign_pipeline(
                 turnover_target=payload.turnover_target,
                 include_brands=payload.include_brands,
                 include_hubs=payload.include_hubs,
-                max_queries=36,
+                custom_proxies=payload.custom_proxies,
+                max_queries=query_budget,
             )
             queries = plan.queries
             all_cities = [c for cities in plan.cities_by_tier.values() for c in cities]
@@ -120,6 +122,15 @@ async def run_campaign_pipeline(
                     "hubs_count": len(plan.hubs),
                     "brands_count": len(plan.brands),
                     "sample_queries": [q.query for q in queries[:5]],
+                    "queries": [
+                        {
+                            "keyword": q.keyword,
+                            "location": q.location,
+                            "modifier": q.modifier,
+                            "query": q.query,
+                        }
+                        for q in queries
+                    ],
                 },
             )
         else:
@@ -146,6 +157,15 @@ async def run_campaign_pipeline(
                 stats={
                     "total_queries": len(queries),
                     "sample_queries": [q.query for q in queries[:5]],
+                    "queries": [
+                        {
+                            "keyword": q.keyword,
+                            "location": q.location,
+                            "modifier": q.modifier,
+                            "query": q.query,
+                        }
+                        for q in queries
+                    ],
                 },
             )
 
