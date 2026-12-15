@@ -156,6 +156,8 @@ export function App() {
   const handleSaveKeys = (keys: RuntimeApiKeys) => {
     setApiKeys(keys);
     localStorage.setItem(STORAGE_KEY, JSON.stringify(keys));
+    setErrorBanner("");
+    refreshInitialData();
   };
 
   const hasCustomKeys = Boolean(

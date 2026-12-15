@@ -34,3 +34,15 @@ Or run `.\start.ps1` from the project root after installing dependencies.
 docker compose up --build
 ```
 The production container builds the React frontend and serves both the UI and FastAPI API on port `8000` (ready for Railway, Render, Fly.io, or any VPS).
+
+## Netlify (Frontend UI via GitHub Connect)
+
+This repository includes a root [`netlify.toml`](./netlify.toml) pre-configured for `frontend/`:
+- **Base directory:** `frontend`
+- **Build command:** `npm run build`
+- **Publish directory:** `dist`
+
+To connect your FastAPI backend when hosting the frontend on Netlify:
+1. Deploy the `backend/` (or full `Dockerfile`) on Render, Railway, or Fly.io.
+2. In Netlify → **Site configuration → Environment variables**, set `VITE_API_BASE_URL` to your backend URL (e.g., `https://your-backend.onrender.com`), **or** paste it inside the UI under **API Keys → Backend API URL**.
+
