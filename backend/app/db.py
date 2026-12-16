@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from app.config import settings
-from app.models import CampaignDetail, CampaignSummary, CycleEvent, LeadRecord
+from app.models import CampaignDetail, CampaignSummary, CycleEvent, LeadRecord, UserPublic
 
 
 def _utc_now() -> str:
@@ -30,8 +30,18 @@ class Database:
         with self._connect() as conn:
             conn.executescript(
                 """
+                CREATE TABLE IF NOT EXISTS users (
+                    id TEXT PRIMARY KEY,
+                    email TEXT NOT NULL UNIQUE,
+                    name TEXT NOT NULL,
+                    company TEXT NOT NULL DEFAULT '',
+                    password_hash TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+
                 CREATE TABLE IF NOT EXISTS campaigns (
                     id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL DEFAULT '',
                     name TEXT NOT NULL,
                     provider TEXT NOT NULL,
                     status TEXT NOT NULL,
@@ -91,7 +101,13 @@ class Database:
                 );
                 """
             )
-            # Safe migration for existing SQLite databases created in Phase 1
+            campaign_cols = {
+                row["name"]
+                for row in conn.execute("PRAGMA table_info(campaigns)").fetchall()
+            }
+            if "user_id" not in campaign_cols:
+                conn.execute("ALTER TABLE campaigns ADD COLUMN user_id TEXT NOT NULL DEFAULT ''")
+
             existing_cols = {
                 row["name"]
                 for row in conn.execute("PRAGMA table_info(leads)").fetchall()
@@ -106,9 +122,53 @@ class Database:
                 if col_name not in existing_cols:
                     conn.execute(f"ALTER TABLE leads ADD COLUMN {col_name} {col_def}")
 
+    def create_user(
+        self,
+        user_id: str,
+        email: str,
+        name: str,
+        company: str,
+        password_hash: str,
+    ) -> UserPublic:
+        now = _utc_now()
+        clean_email = email.strip().lower()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO users (id, email, name, company, password_hash, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (user_id, clean_email, name.strip(), company.strip(), password_hash, now),
+            )
+        return UserPublic(
+            id=user_id,
+            email=clean_email,
+            name=name.strip(),
+            company=company.strip(),
+            created_at=now,
+        )
+
+    def get_user_by_email(self, email: str) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM users WHERE email = ?", (email.strip().lower(),)
+            ).fetchone()
+        return dict(row) if row else None
+
+    def get_user_by_id(self, user_id: str) -> UserPublic | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT id, email, name, company, created_at FROM users WHERE id = ?",
+                (user_id,),
+            ).fetchone()
+        if not row:
+            return None
+        return UserPublic(**dict(row))
+
     def create_campaign(
         self,
         campaign_id: str,
+        user_id: str,
         name: str,
         provider: str,
         keywords: list[str],
@@ -121,12 +181,13 @@ class Database:
             conn.execute(
                 """
                 INSERT INTO campaigns (
-                    id, name, provider, status, keywords_json, locations_json,
+                    id, user_id, name, provider, status, keywords_json, locations_json,
                     modifiers_json, max_leads, created_at, updated_at
-                ) VALUES (?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?)
+                ) VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     campaign_id,
+                    user_id,
                     name,
                     provider,
                     json.dumps(keywords),
@@ -137,7 +198,7 @@ class Database:
                     now,
                 ),
             )
-        return self.get_campaign_summary(campaign_id)  # type: ignore[return-value]
+        return self.get_campaign_summary(campaign_id, user_id=user_id)  # type: ignore[return-value]
 
     def update_campaign(self, campaign_id: str, **fields: Any) -> None:
         if not fields:
@@ -215,22 +276,38 @@ class Database:
                 ],
             )
 
-    def list_campaigns(self) -> list[CampaignSummary]:
+    def list_campaigns(self, user_id: str | None = None) -> list[CampaignSummary]:
         with self._connect() as conn:
-            rows = conn.execute(
-                "SELECT * FROM campaigns ORDER BY created_at DESC LIMIT 50"
-            ).fetchall()
+            if user_id is not None:
+                rows = conn.execute(
+                    "SELECT * FROM campaigns WHERE user_id = ? ORDER BY created_at DESC LIMIT 50",
+                    (user_id,),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM campaigns ORDER BY created_at DESC LIMIT 50"
+                ).fetchall()
         return [self._row_to_summary(row) for row in rows]
 
-    def get_campaign_summary(self, campaign_id: str) -> CampaignSummary | None:
+    def get_campaign_summary(
+        self, campaign_id: str, user_id: str | None = None
+    ) -> CampaignSummary | None:
         with self._connect() as conn:
-            row = conn.execute(
-                "SELECT * FROM campaigns WHERE id = ?", (campaign_id,)
-            ).fetchone()
+            if user_id is not None:
+                row = conn.execute(
+                    "SELECT * FROM campaigns WHERE id = ? AND user_id = ?",
+                    (campaign_id, user_id),
+                ).fetchone()
+            else:
+                row = conn.execute(
+                    "SELECT * FROM campaigns WHERE id = ?", (campaign_id,)
+                ).fetchone()
         return self._row_to_summary(row) if row else None
 
-    def get_campaign_detail(self, campaign_id: str) -> CampaignDetail | None:
-        summary = self.get_campaign_summary(campaign_id)
+    def get_campaign_detail(
+        self, campaign_id: str, user_id: str | None = None
+    ) -> CampaignDetail | None:
+        summary = self.get_campaign_summary(campaign_id, user_id=user_id)
         if not summary:
             return None
         with self._connect() as conn:
@@ -248,15 +325,22 @@ class Database:
             events=[self._row_to_event(r) for r in event_rows],
         )
 
-    def delete_campaign(self, campaign_id: str) -> bool:
+    def delete_campaign(self, campaign_id: str, user_id: str | None = None) -> bool:
         with self._connect() as conn:
-            cur = conn.execute("DELETE FROM campaigns WHERE id = ?", (campaign_id,))
+            if user_id is not None:
+                cur = conn.execute(
+                    "DELETE FROM campaigns WHERE id = ? AND user_id = ?",
+                    (campaign_id, user_id),
+                )
+            else:
+                cur = conn.execute("DELETE FROM campaigns WHERE id = ?", (campaign_id,))
             return cur.rowcount > 0
 
     @staticmethod
     def _row_to_summary(row: sqlite3.Row) -> CampaignSummary:
         return CampaignSummary(
             id=row["id"],
+            user_id=row["user_id"],
             name=row["name"],
             provider=row["provider"],
             status=row["status"],

@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: leadforge-backend
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: DATABASE_PATH
+        value: /app/data/leadforge.db
+      - key: AUTH_SECRET
+        generateValue: true

@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api } from "./api";
+import {
+  api,
+  getAuthToken,
+  isStaticFallbackActive,
+  UnauthorizedError,
+} from "./api";
+import { AuthModal } from "./components/AuthModal";
 import { CampaignBuilder } from "./components/CampaignBuilder";
 import { CampaignHistory } from "./components/CampaignHistory";
 import { CycleMonitor } from "./components/CycleMonitor";
@@ -18,9 +24,10 @@ import type {
   QueryDetailItem,
   RuntimeApiKeys,
   TradePlanResponse,
+  UserPublic,
 } from "./types";
 
-const STORAGE_KEY = "leadforge_runtime_api_keys";
+const STORAGE_KEY_PREFIX = "leadforge_runtime_api_keys";
 
 const EMPTY_KEYS: RuntimeApiKeys = {
   google_places_api_key: "",
@@ -29,9 +36,13 @@ const EMPTY_KEYS: RuntimeApiKeys = {
   serpapi_key: "",
 };
 
-function loadStoredKeys(): RuntimeApiKeys {
+function keysStorageKey(userId?: string): string {
+  return userId ? `${STORAGE_KEY_PREFIX}_${userId}` : STORAGE_KEY_PREFIX;
+}
+
+function loadStoredKeys(userId?: string): RuntimeApiKeys {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
+    const raw = localStorage.getItem(keysStorageKey(userId));
     return raw ? { ...EMPTY_KEYS, ...JSON.parse(raw) } : EMPTY_KEYS;
   } catch {
     return EMPTY_KEYS;
@@ -46,37 +57,67 @@ export function App() {
   const [planPreview, setPlanPreview] = useState<TradePlanResponse | null>(null);
   const [selectedLead, setSelectedLead] = useState<LeadRecord | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [apiKeys, setApiKeys] = useState<RuntimeApiKeys>(loadStoredKeys);
+  const [authOpen, setAuthOpen] = useState(false);
+  const [currentUser, setCurrentUser] = useState<UserPublic | null>(null);
+  const [staticMode, setStaticMode] = useState(false);
+  const [apiKeys, setApiKeys] = useState<RuntimeApiKeys>(() => loadStoredKeys());
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorBanner, setErrorBanner] = useState<string>("");
   const unsubRef = useRef<(() => void) | null>(null);
 
   const refreshInitialData = useCallback(async () => {
     try {
-      const [provList, campList] = await Promise.all([
-        api.listProviders(),
-        api.listCampaigns(),
-      ]);
+      const provList = await api.listProviders();
       setProviders(provList);
+      const isStatic = isStaticFallbackActive();
+      setStaticMode(isStatic);
+
+      if (!isStatic) {
+        if (!getAuthToken()) {
+          setCurrentUser(null);
+          setCampaigns([]);
+          setActiveCampaign(null);
+          setAuthOpen(true);
+          return;
+        }
+        try {
+          const user = await api.me();
+          setCurrentUser(user);
+          setApiKeys(loadStoredKeys(user.id));
+        } catch (err) {
+          if (err instanceof UnauthorizedError) {
+            api.logout();
+            setCurrentUser(null);
+            setAuthOpen(true);
+            return;
+          }
+        }
+      }
+
+      const campList = await api.listCampaigns();
       setCampaigns(campList);
-      if (campList.length > 0 && !activeCampaign) {
+      if (campList.length > 0) {
         const detail = await api.getCampaign(campList[0].id);
         setActiveCampaign(detail);
         setLiveEvents(detail.events);
       }
     } catch (err) {
+      if (err instanceof UnauthorizedError) {
+        setAuthOpen(true);
+        return;
+      }
       setErrorBanner(
         err instanceof Error ? err.message : "Unable to reach LeadForge backend."
       );
     }
-  }, [activeCampaign]);
+  }, []);
 
   useEffect(() => {
     refreshInitialData();
     return () => {
       unsubRef.current?.();
     };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [refreshInitialData]);
 
   const subscribeToCampaign = (id: string) => {
     unsubRef.current?.();
@@ -121,6 +162,10 @@ export function App() {
         subscribeToCampaign(id);
       }
     } catch (err) {
+      if (err instanceof UnauthorizedError) {
+        setAuthOpen(true);
+        return;
+      }
       setErrorBanner(err instanceof Error ? err.message : "Failed to load campaign.");
     }
   };
@@ -134,7 +179,13 @@ export function App() {
       setActiveCampaign({ ...created, leads: [], events: [] });
       subscribeToCampaign(created.id);
     } catch (err) {
-      setErrorBanner(err instanceof Error ? err.message : "Failed to launch campaign.");
+      if (err instanceof UnauthorizedError) {
+        setAuthOpen(true);
+      } else {
+        setErrorBanner(
+          err instanceof Error ? err.message : "Failed to launch campaign."
+        );
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -155,9 +206,26 @@ export function App() {
 
   const handleSaveKeys = (keys: RuntimeApiKeys) => {
     setApiKeys(keys);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(keys));
+    localStorage.setItem(keysStorageKey(currentUser?.id), JSON.stringify(keys));
     setErrorBanner("");
     refreshInitialData();
+  };
+
+  const handleAuthSuccess = (user: UserPublic) => {
+    setCurrentUser(user);
+    setAuthOpen(false);
+    setApiKeys(loadStoredKeys(user.id));
+    setErrorBanner("");
+    refreshInitialData();
+  };
+
+  const handleLogout = () => {
+    api.logout();
+    setCurrentUser(null);
+    setCampaigns([]);
+    setActiveCampaign(null);
+    setLiveEvents([]);
+    setAuthOpen(true);
   };
 
   const hasCustomKeys = Boolean(
@@ -166,7 +234,6 @@ export function App() {
       apiKeys.serpapi_key
   );
 
-  // Show live preview queries while configuring, or executed queries from Cycle 1 when inspecting a run
   const inspectorData = useMemo(() => {
     const matrixDone = liveEvents.find(
       (ev) => ev.cycle === 1 && ev.stage === "matrix" && ev.status === "done"
@@ -211,7 +278,11 @@ export function App() {
     <div className="min-h-screen bg-slate-950 text-slate-100">
       <Header
         hasCustomKeys={hasCustomKeys}
+        isStaticMode={staticMode}
+        currentUser={currentUser}
         onOpenSettings={() => setSettingsOpen(true)}
+        onOpenAuth={() => setAuthOpen(true)}
+        onLogout={handleLogout}
       />
 
       <main className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6">
@@ -222,7 +293,6 @@ export function App() {
         )}
 
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          {/* Left Column: Builder + History */}
           <div className="space-y-6 lg:col-span-4">
             <CampaignBuilder
               providers={providers}
@@ -240,7 +310,6 @@ export function App() {
             />
           </div>
 
-          {/* Right Column: Cycle Monitor + Query Sentences Inspector + Leads Workspace */}
           <div className="space-y-6 lg:col-span-8">
             <CycleMonitor
               campaignName={activeCampaign?.name}
@@ -269,6 +338,11 @@ export function App() {
         apiKeys={apiKeys}
         onSave={handleSaveKeys}
         onClose={() => setSettingsOpen(false)}
+      />
+      <AuthModal
+        open={authOpen}
+        onSuccess={handleAuthSuccess}
+        onClose={() => setAuthOpen(false)}
       />
     </div>
   );

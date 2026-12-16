@@ -6,33 +6,43 @@ import io
 import uuid
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
+from app.auth import (
+    create_access_token,
+    decode_access_token,
+    hash_password,
+    verify_password,
+)
 from app.config import settings
 from app.db import db
 from app.engine.pipeline import run_campaign_pipeline, stream_campaign_events
 from app.intelligence.catalog import STATE_CITIES, VERTICAL_CATALOG
 from app.intelligence.planner import build_trade_intelligence_plan
 from app.models import (
+    AuthResponse,
     CampaignCreateRequest,
     CampaignDetail,
     CampaignSummary,
+    LoginRequest,
     ProviderInfo,
+    RegisterRequest,
     TradePlanRequest,
     TradePlanResponse,
+    UserPublic,
 )
 from app.providers import list_provider_info
 
 
-app = FastAPI(title=settings.app_name, version="2.0.0")
+app = FastAPI(title=settings.app_name, version="2.1.0")
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_credentials=True,
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -40,9 +50,69 @@ app.add_middleware(
 _running_tasks: set[asyncio.Task] = set()
 
 
+def _resolve_user_from_token(token_str: str | None) -> UserPublic:
+    if not token_str:
+        raise HTTPException(status_code=401, detail="Authentication required.")
+    payload = decode_access_token(token_str)
+    if not payload or not payload.get("sub"):
+        raise HTTPException(status_code=401, detail="Invalid or expired session token.")
+    user = db.get_user_by_id(str(payload["sub"]))
+    if not user:
+        raise HTTPException(status_code=401, detail="Account not found.")
+    return user
+
+
+def get_current_user(
+    authorization: str | None = Header(default=None),
+    token: str | None = Query(default=None),
+) -> UserPublic:
+    bearer = ""
+    if authorization and authorization.lower().startswith("bearer "):
+        bearer = authorization[7:].strip()
+    return _resolve_user_from_token(bearer or token)
+
+
 @app.get("/api/health")
 async def health() -> dict[str, str]:
-    return {"status": "ok", "app": settings.app_name}
+    return {"status": "ok", "app": settings.app_name, "auth": "enabled"}
+
+
+@app.post("/api/auth/register", response_model=AuthResponse, status_code=201)
+async def register(payload: RegisterRequest) -> AuthResponse:
+    existing = db.get_user_by_email(payload.email)
+    if existing:
+        raise HTTPException(status_code=409, detail="An account with this email already exists.")
+    user_id = uuid.uuid4().hex[:12]
+    user = db.create_user(
+        user_id=user_id,
+        email=payload.email,
+        name=payload.name,
+        company=payload.company,
+        password_hash=hash_password(payload.password),
+    )
+    access_token = create_access_token(user.id, user.email)
+    return AuthResponse(token=access_token, user=user)
+
+
+@app.post("/api/auth/login", response_model=AuthResponse)
+async def login(payload: LoginRequest) -> AuthResponse:
+    row = db.get_user_by_email(payload.email)
+    if not row or not verify_password(payload.password, row["password_hash"]):
+        raise HTTPException(status_code=401, detail="Invalid email or password.")
+    user = UserPublic(
+        id=row["id"],
+        email=row["email"],
+        name=row["name"],
+        company=row["company"],
+        created_at=row["created_at"],
+    )
+    access_token = create_access_token(user.id, user.email)
+    return AuthResponse(token=access_token, user=user)
+
+
+@app.get("/api/auth/me", response_model=UserPublic)
+async def auth_me(current_user: UserPublic = Depends(get_current_user)) -> UserPublic:
+    return current_user
 
 
 @app.get("/api/providers", response_model=list[ProviderInfo])
@@ -99,14 +169,24 @@ async def preview_trade_plan(payload: TradePlanRequest) -> TradePlanResponse:
 
 
 @app.post("/api/campaigns", response_model=CampaignSummary, status_code=201)
-async def create_campaign(payload: CampaignCreateRequest) -> CampaignSummary:
+async def create_campaign(
+    payload: CampaignCreateRequest,
+    current_user: UserPublic = Depends(get_current_user),
+) -> CampaignSummary:
     campaign_id = uuid.uuid4().hex[:10]
     stored_keywords = payload.keywords if payload.keywords else payload.verticals
-    stored_locations = payload.locations if payload.locations else ([payload.state] if payload.state else [])
-    stored_modifiers = payload.modifiers if payload.modifiers else ([payload.turnover_target] if payload.trade_mode else [])
+    stored_locations = (
+        payload.locations if payload.locations else ([payload.state] if payload.state else [])
+    )
+    stored_modifiers = (
+        payload.modifiers
+        if payload.modifiers
+        else ([payload.turnover_target] if payload.trade_mode else [])
+    )
 
     summary = db.create_campaign(
         campaign_id=campaign_id,
+        user_id=current_user.id,
         name=payload.name.strip(),
         provider=payload.provider,
         keywords=stored_keywords,
@@ -121,29 +201,40 @@ async def create_campaign(payload: CampaignCreateRequest) -> CampaignSummary:
 
 
 @app.get("/api/campaigns", response_model=list[CampaignSummary])
-async def list_campaigns() -> list[CampaignSummary]:
-    return db.list_campaigns()
+async def list_campaigns(
+    current_user: UserPublic = Depends(get_current_user),
+) -> list[CampaignSummary]:
+    return db.list_campaigns(user_id=current_user.id)
 
 
 @app.get("/api/campaigns/{campaign_id}", response_model=CampaignDetail)
-async def get_campaign(campaign_id: str) -> CampaignDetail:
-    detail = db.get_campaign_detail(campaign_id)
+async def get_campaign(
+    campaign_id: str,
+    current_user: UserPublic = Depends(get_current_user),
+) -> CampaignDetail:
+    detail = db.get_campaign_detail(campaign_id, user_id=current_user.id)
     if not detail:
         raise HTTPException(status_code=404, detail="Campaign not found")
     return detail
 
 
 @app.delete("/api/campaigns/{campaign_id}")
-async def delete_campaign(campaign_id: str) -> dict[str, bool]:
-    deleted = db.delete_campaign(campaign_id)
+async def delete_campaign(
+    campaign_id: str,
+    current_user: UserPublic = Depends(get_current_user),
+) -> dict[str, bool]:
+    deleted = db.delete_campaign(campaign_id, user_id=current_user.id)
     if not deleted:
         raise HTTPException(status_code=404, detail="Campaign not found")
     return {"deleted": True}
 
 
 @app.get("/api/campaigns/{campaign_id}/events")
-async def campaign_events(campaign_id: str) -> StreamingResponse:
-    summary = db.get_campaign_summary(campaign_id)
+async def campaign_events(
+    campaign_id: str,
+    current_user: UserPublic = Depends(get_current_user),
+) -> StreamingResponse:
+    summary = db.get_campaign_summary(campaign_id, user_id=current_user.id)
     if not summary:
         raise HTTPException(status_code=404, detail="Campaign not found")
     return StreamingResponse(
@@ -161,14 +252,19 @@ async def campaign_events(campaign_id: str) -> StreamingResponse:
 async def export_campaign(
     campaign_id: str,
     format: str = Query(default="csv", pattern="^(csv|json)$"),
+    current_user: UserPublic = Depends(get_current_user),
 ):
-    detail = db.get_campaign_detail(campaign_id)
+    detail = db.get_campaign_detail(campaign_id, user_id=current_user.id)
     if not detail:
         raise HTTPException(status_code=404, detail="Campaign not found")
 
-    safe_slug = "".join(
-        ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in detail.name.lower()
-    ).strip("_") or campaign_id
+    safe_slug = (
+        "".join(
+            ch if ch.isalnum() or ch in ("-", "_") else "_"
+            for ch in detail.name.lower()
+        ).strip("_")
+        or campaign_id
+    )
 
     if format == "json":
         return JSONResponse(

@@ -107,8 +107,34 @@ class CycleEvent(BaseModel):
     timestamp: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
 
+class UserPublic(BaseModel):
+    id: str
+    email: str
+    name: str
+    company: str = ""
+    created_at: str
+
+
+class RegisterRequest(BaseModel):
+    email: str = Field(..., min_length=4, max_length=160)
+    password: str = Field(..., min_length=6, max_length=128)
+    name: str = Field(..., min_length=1, max_length=120)
+    company: str = Field(default="", max_length=120)
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(..., min_length=4, max_length=160)
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+class AuthResponse(BaseModel):
+    token: str
+    user: UserPublic
+
+
 class CampaignSummary(BaseModel):
     id: str
+    user_id: str = ""
     name: str
     provider: ProviderMode
     status: CampaignStatus

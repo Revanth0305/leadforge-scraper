@@ -7,6 +7,7 @@ class Settings(BaseSettings):
     app_env: str = "development"
     database_path: str = "./data/leadforge.db"
     static_dir: str = ""
+    auth_secret: str = ""
     google_places_api_key: str = ""
     google_cse_api_key: str = ""
     google_cse_cx: str = ""

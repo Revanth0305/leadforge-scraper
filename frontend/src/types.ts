@@ -3,6 +3,19 @@ export type EmailStatus = "verified_mx" | "no_mx" | "unverified" | "none";
 export type CampaignStatus = "queued" | "running" | "completed" | "failed";
 export type TurnoverTarget = "enterprise_15cr" | "wholesale" | "all";
 
+export interface UserPublic {
+  id: string;
+  email: string;
+  name: string;
+  company: string;
+  created_at: string;
+}
+
+export interface AuthResponse {
+  token: string;
+  user: UserPublic;
+}
+
 export interface RuntimeApiKeys {
   google_places_api_key: string;
   google_cse_api_key: string;
