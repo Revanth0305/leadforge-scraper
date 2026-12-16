@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ChevronDown, ChevronUp, Compass, Search } from "lucide-react";
+import { ChevronDown, ChevronUp, Compass, ExternalLink, Search } from "lucide-react";
 import type { QueryDetailItem } from "../types";
 
 interface QueryInspectorProps {
@@ -130,6 +130,7 @@ export function QueryInspector({
                   <th className="px-3 py-2">City / Hub</th>
                   <th className="px-3 py-2">Brand / Proxy</th>
                   <th className="px-3 py-2">Search Sentence Pushed to Google</th>
+                  <th className="px-3 py-2 text-right">Maps</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/70">
@@ -151,6 +152,20 @@ export function QueryInspector({
                     </td>
                     <td className="px-3 py-2 font-mono text-[11px] text-slate-100">
                       {item.query}
+                    </td>
+                    <td className="px-3 py-2 text-right">
+                      <a
+                        href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                          item.query
+                        )}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        title="Open this query directly in Google Maps"
+                        className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-900 px-2 py-0.5 text-[10px] text-cyan-300 hover:border-cyan-500/50"
+                      >
+                        Open
+                        <ExternalLink className="h-2.5 w-2.5" />
+                      </a>
                     </td>
                   </tr>
                 ))}

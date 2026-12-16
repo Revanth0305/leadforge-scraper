@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import random
 from dataclasses import dataclass
 
 
@@ -16,6 +17,8 @@ _CUSTOM_SENTENCE_TEMPLATES = (
     "top {kw} showroom in {loc}",
     "{kw} authorized distributor and dealer {loc}",
     "wholesale {kw} supplier in {loc}",
+    "multi brand {kw} dealer near {loc}",
+    "leading {kw} stockist in {loc}",
 )
 
 
@@ -25,6 +28,7 @@ def expand_query_matrix(
     modifiers: list[str] | None = None,
     max_queries: int = 30,
     diversify_sentences: bool = False,
+    randomize: bool = False,
 ) -> list[ExpandedQuery]:
     """Expand seed keywords, locations, and modifiers into deduplicated search queries."""
     clean_keywords = [k.strip() for k in keywords if k and k.strip()]
@@ -55,6 +59,8 @@ def expand_query_matrix(
         )
         return len(queries) >= max_queries
 
+    rng = random.SystemRandom() if randomize else None
+
     for kw in clean_keywords:
         for loc in clean_locations:
             for mod in clean_modifiers:
@@ -63,7 +69,10 @@ def expand_query_matrix(
                     return queries
 
                 if diversify_sentences and loc:
-                    for tmpl in _CUSTOM_SENTENCE_TEMPLATES[1:]:
+                    extra_templates = list(_CUSTOM_SENTENCE_TEMPLATES[1:])
+                    if rng:
+                        rng.shuffle(extra_templates)
+                    for tmpl in extra_templates:
                         sentence = tmpl.format(kw=kw, loc=loc, mod=mod)
                         if _append(kw, loc, mod or "Sentence Variator", sentence):
                             return queries

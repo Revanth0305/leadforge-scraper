@@ -5,7 +5,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, model_validator
 
 
-ProviderMode = Literal["demo", "google_places", "google_cse", "serpapi"]
+ProviderMode = Literal["demo", "serper", "google_places", "google_cse", "serpapi"]
 EmailStatus = Literal["verified_mx", "no_mx", "unverified", "none"]
 CampaignStatus = Literal["queued", "running", "completed", "failed"]
 TurnoverTarget = Literal["enterprise_15cr", "wholesale", "all"]
@@ -16,6 +16,7 @@ class RuntimeApiKeys(BaseModel):
     google_cse_api_key: str = ""
     google_cse_cx: str = ""
     serpapi_key: str = ""
+    serper_api_key: str = ""
 
 
 class CampaignCreateRequest(BaseModel):
@@ -37,6 +38,8 @@ class CampaignCreateRequest(BaseModel):
     turnover_target: TurnoverTarget = "enterprise_15cr"
     include_brands: bool = True
     include_hubs: bool = True
+    include_experience_centres: bool = True
+    randomize_sentences: bool = True
     custom_proxies: list[str] = Field(default_factory=list)
     adaptive_followup: bool = True
     max_pages_per_query: int = Field(default=2, ge=1, le=3)
@@ -171,6 +174,8 @@ class TradePlanRequest(BaseModel):
     turnover_target: TurnoverTarget = "enterprise_15cr"
     include_brands: bool = True
     include_hubs: bool = True
+    include_experience_centres: bool = True
+    randomize_sentences: bool = True
     custom_proxies: list[str] = Field(default_factory=list)
     max_queries: int = Field(default=80, ge=5, le=250)
 

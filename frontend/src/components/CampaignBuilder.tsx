@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Building2, Compass, MapPin, Play, SlidersHorizontal, Sparkles } from "lucide-react";
+import { Building2, Compass, MapPin, Play, Shuffle, SlidersHorizontal, Sparkles } from "lucide-react";
 import { api } from "../api";
 import type {
   CampaignCreatePayload,
@@ -84,6 +84,9 @@ export function CampaignBuilder({
   const [customProxiesRaw, setCustomProxiesRaw] = useState("");
   const [includeBrands, setIncludeBrands] = useState(true);
   const [includeHubs, setIncludeHubs] = useState(true);
+  const [includeExperienceCentres, setIncludeExperienceCentres] = useState(true);
+  const [randomizeSentences, setRandomizeSentences] = useState(true);
+  const [shuffleNonce, setShuffleNonce] = useState(0);
   const [planPreview, setPlanPreview] = useState<TradePlanResponse | null>(null);
 
   // Classic Keyword state
@@ -120,6 +123,8 @@ export function CampaignBuilder({
         turnover_target: turnoverTarget,
         include_brands: includeBrands,
         include_hubs: includeHubs,
+        include_experience_centres: includeExperienceCentres,
+        randomize_sentences: randomizeSentences,
         custom_proxies: splitList(customProxiesRaw),
         max_queries: queryBudget,
       })
@@ -141,6 +146,9 @@ export function CampaignBuilder({
     turnoverTarget,
     includeBrands,
     includeHubs,
+    includeExperienceCentres,
+    randomizeSentences,
+    shuffleNonce,
     customProxiesRaw,
     maxLeads,
   ]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -168,6 +176,8 @@ export function CampaignBuilder({
   const selectedProvider = providers.find((p) => p.id === provider);
   const hasRuntimeKeys =
     provider === "demo" ||
+    (provider === "serper" &&
+      Boolean(apiKeys.serper_api_key || selectedProvider?.configured)) ||
     (provider === "google_places" &&
       Boolean(apiKeys.google_places_api_key || selectedProvider?.configured)) ||
     (provider === "google_cse" &&
@@ -198,6 +208,8 @@ export function CampaignBuilder({
         turnover_target: turnoverTarget,
         include_brands: includeBrands,
         include_hubs: includeHubs,
+        include_experience_centres: includeExperienceCentres,
+        randomize_sentences: randomizeSentences,
         custom_proxies: splitList(customProxiesRaw),
         adaptive_followup: adaptiveFollowup,
         max_pages_per_query: 2,
@@ -219,6 +231,8 @@ export function CampaignBuilder({
       verify_mx: verifyMx,
       api_keys: apiKeys,
       trade_mode: false,
+      include_experience_centres: includeExperienceCentres,
+      randomize_sentences: randomizeSentences,
       adaptive_followup: adaptiveFollowup,
       max_pages_per_query: 2,
     });
@@ -427,6 +441,27 @@ export function CampaignBuilder({
                 />
                 Brand Anchors
               </label>
+              <label
+                title="Uncheck to skip brand-owned Experience Centres & Flagships (target independent dealers only)"
+                className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs text-slate-300"
+              >
+                <input
+                  type="checkbox"
+                  checked={includeExperienceCentres}
+                  onChange={(e) => setIncludeExperienceCentres(e.target.checked)}
+                  className="rounded accent-indigo-500"
+                />
+                Include Experience Centres
+              </label>
+              <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/60 px-3 py-2 text-xs text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={randomizeSentences}
+                  onChange={(e) => setRandomizeSentences(e.target.checked)}
+                  className="rounded accent-indigo-500"
+                />
+                Fresh Random Sentences
+              </label>
             </div>
 
             {/* Live Trade Intelligence Preview */}
@@ -437,7 +472,18 @@ export function CampaignBuilder({
                     <Compass className="h-3.5 w-3.5" />
                     Auto-Mapped Intelligence (0 AI Tokens)
                   </span>
-                  <span>{planPreview.total_queries} sentences</span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShuffleNonce((n) => n + 1)}
+                      title="Generate fresh random sentences"
+                      className="inline-flex items-center gap-1 rounded border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-medium text-indigo-200 hover:bg-indigo-500/20"
+                    >
+                      <Shuffle className="h-2.5 w-2.5" />
+                      Shuffle
+                    </button>
+                    <span>{planPreview.total_queries} sentences</span>
+                  </div>
                 </div>
                 <div className="space-y-1 text-slate-300">
                   <div className="flex items-start gap-1.5">

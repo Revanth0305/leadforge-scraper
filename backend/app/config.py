@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     google_cse_api_key: str = ""
     google_cse_cx: str = ""
     serpapi_key: str = ""
+    serper_api_key: str = ""
 
     model_config = SettingsConfigDict(
         env_file=".env",

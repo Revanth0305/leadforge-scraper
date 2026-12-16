@@ -191,6 +191,8 @@ export const api = {
     turnover_target: TurnoverTarget;
     include_brands: boolean;
     include_hubs: boolean;
+    include_experience_centres?: boolean;
+    randomize_sentences?: boolean;
     custom_proxies?: string[];
     max_queries?: number;
   }) =>

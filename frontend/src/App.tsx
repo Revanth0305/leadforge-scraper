@@ -34,6 +34,7 @@ const EMPTY_KEYS: RuntimeApiKeys = {
   google_cse_api_key: "",
   google_cse_cx: "",
   serpapi_key: "",
+  serper_api_key: "",
 };
 
 function keysStorageKey(userId?: string): string {
@@ -229,7 +230,8 @@ export function App() {
   };
 
   const hasCustomKeys = Boolean(
-    apiKeys.google_places_api_key ||
+    apiKeys.serper_api_key ||
+      apiKeys.google_places_api_key ||
       apiKeys.google_cse_api_key ||
       apiKeys.serpapi_key
   );

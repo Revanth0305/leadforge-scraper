@@ -144,6 +144,8 @@ async def preview_trade_plan(payload: TradePlanRequest) -> TradePlanResponse:
         turnover_target=payload.turnover_target,
         include_brands=payload.include_brands,
         include_hubs=payload.include_hubs,
+        include_experience_centres=payload.include_experience_centres,
+        randomize=payload.randomize_sentences,
         custom_proxies=payload.custom_proxies,
         max_queries=payload.max_queries,
     )

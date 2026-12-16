@@ -1,4 +1,4 @@
-export type ProviderMode = "demo" | "google_places" | "google_cse" | "serpapi";
+export type ProviderMode = "demo" | "serper" | "google_places" | "google_cse" | "serpapi";
 export type EmailStatus = "verified_mx" | "no_mx" | "unverified" | "none";
 export type CampaignStatus = "queued" | "running" | "completed" | "failed";
 export type TurnoverTarget = "enterprise_15cr" | "wholesale" | "all";
@@ -21,6 +21,7 @@ export interface RuntimeApiKeys {
   google_cse_api_key: string;
   google_cse_cx: string;
   serpapi_key: string;
+  serper_api_key: string;
 }
 
 export interface ProviderInfo {
@@ -110,6 +111,8 @@ export interface CampaignCreatePayload {
   turnover_target?: TurnoverTarget;
   include_brands?: boolean;
   include_hubs?: boolean;
+  include_experience_centres?: boolean;
+  randomize_sentences?: boolean;
   custom_proxies?: string[];
   adaptive_followup?: boolean;
   max_pages_per_query?: number;

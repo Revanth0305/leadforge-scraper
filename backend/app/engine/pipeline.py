@@ -11,7 +11,10 @@ from app.enrichment.crawler import enrich_lead_from_website
 from app.enrichment.validator import deduplicate_leads, validate_and_finalize_leads
 from app.engine.matrix import ExpandedQuery, expand_query_matrix
 from app.intelligence.adaptive import extract_adaptive_followups
-from app.intelligence.planner import build_trade_intelligence_plan
+from app.intelligence.planner import (
+    build_trade_intelligence_plan,
+    is_brand_experience_centre,
+)
 from app.models import CampaignCreateRequest, CycleEvent, RawDiscoveryLead
 from app.providers import resolve_provider
 
@@ -100,6 +103,8 @@ async def run_campaign_pipeline(
                 turnover_target=payload.turnover_target,
                 include_brands=payload.include_brands,
                 include_hubs=payload.include_hubs,
+                include_experience_centres=payload.include_experience_centres,
+                randomize=payload.randomize_sentences,
                 custom_proxies=payload.custom_proxies,
                 max_queries=query_budget,
             )
@@ -146,6 +151,7 @@ async def run_campaign_pipeline(
                 modifiers=payload.modifiers,
                 max_queries=query_budget,
                 diversify_sentences=True,
+                randomize=payload.randomize_sentences,
             )
             store.update_campaign(campaign_id, total_queries=len(queries))
             await emit(
@@ -249,6 +255,7 @@ async def run_campaign_pipeline(
                 target_verticals=payload.verticals,
                 state=payload.state,
                 max_followups=followup_budget,
+                include_experience_centres=payload.include_experience_centres,
             )
             if followup_queries:
                 store.update_campaign(
@@ -279,8 +286,29 @@ async def run_campaign_pipeline(
                 )
                 await _run_batch(followup_queries, "Wave 2 (Adaptive)", 42, 51)
 
-        deduped = deduplicate_leads(discovered)[: payload.max_leads]
+        deduped_all = deduplicate_leads(discovered)
+        excluded_centres = 0
+        if not payload.include_experience_centres:
+            filtered = [
+                item
+                for item in deduped_all
+                if not is_brand_experience_centre(
+                    item.business_name,
+                    item.category,
+                    item.website,
+                    item.summary,
+                )
+            ]
+            excluded_centres = len(deduped_all) - len(filtered)
+            deduped_all = filtered
+
+        deduped = deduped_all[: payload.max_leads]
         wave2_added = max(0, len(deduped) - len(deduped_w1))
+        filter_note = (
+            f"; excluded {excluded_centres} brand experience centre(s)"
+            if excluded_centres
+            else ""
+        )
         await emit(
             cycle=2,
             stage="discovery",
@@ -288,13 +316,15 @@ async def run_campaign_pipeline(
             message=(
                 f"Discovery complete: {len(discovered)} raw hits synchronized into "
                 f"{len(deduped)} unique businesses"
-                + (f" (+{wave2_added} from Adaptive Wave 2)." if followup_queries else ".")
+                + (f" (+{wave2_added} from Adaptive Wave 2)" if followup_queries else "")
+                + f"{filter_note}."
             ),
             progress=52,
             stats={
                 "raw_total": len(discovered),
                 "unique_leads": len(deduped),
                 "wave2_added": wave2_added,
+                "excluded_experience_centres": excluded_centres,
             },
         )
 

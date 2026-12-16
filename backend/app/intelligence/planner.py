@@ -11,6 +11,80 @@ from app.intelligence.catalog import (
     TRADE_HUBS,
     VERTICAL_CATALOG,
 )
+from app.providers.base import extract_domain
+
+
+EXPERIENCE_CENTRE_TERMS = (
+    "experience centre",
+    "experience center",
+    "orientation centre",
+    "orientation center",
+    "flagship store",
+    "flagship showroom",
+    "flagship studio",
+    "brand studio",
+    "exclusive gallery",
+    "display centre",
+    "display center",
+)
+
+MANUFACTURER_DOMAINS = {
+    "kohler.co.in",
+    "kohler.com",
+    "jaquar.com",
+    "kajariaceramics.com",
+    "kajaria.com",
+    "somanyceramics.com",
+    "centuryply.com",
+    "greenply.com",
+    "greenlam.com",
+    "merinolaminates.com",
+    "hettich.com",
+    "hafeleindia.com",
+    "hafele.com",
+    "asianpaints.com",
+    "havells.com",
+    "philips.co.in",
+    "toto.com",
+    "grohe.co.in",
+    "roca.in",
+    "hindwarehomes.com",
+}
+
+INDEPENDENT_DEALER_FALLBACKS = (
+    "multi-brand showroom",
+    "authorized distributor",
+    "wholesale dealer",
+    "super stockist",
+    "project supplier",
+    "turnkey dealer",
+    "main dealer",
+)
+
+_INTENT_PREFIXES = (
+    "top",
+    "leading",
+    "best",
+    "largest",
+    "premier",
+    "bulk",
+)
+
+
+def is_brand_experience_centre(
+    business_name: str,
+    category: str = "",
+    website: str = "",
+    summary: str = "",
+) -> bool:
+    """Detect brand-owned experience centres or official flagship showrooms to exclude."""
+    haystack = f"{business_name} {category} {summary}".lower()
+    if any(term in haystack for term in EXPERIENCE_CENTRE_TERMS):
+        return True
+    domain = extract_domain(website)
+    if domain and any(domain == d or domain.endswith(f".{d}") for d in MANUFACTURER_DOMAINS):
+        return True
+    return False
 
 
 @dataclass
@@ -70,10 +144,12 @@ def build_trade_intelligence_plan(
     turnover_target: str = "enterprise_15cr",
     include_brands: bool = True,
     include_hubs: bool = True,
+    include_experience_centres: bool = True,
+    randomize: bool = False,
     custom_proxies: list[str] | None = None,
     max_queries: int = 80,
 ) -> TradeIntelligencePlan:
-    """Build a zero-token deterministic market-cluster, brand-anchor, and sentence search plan."""
+    """Build a zero-token market-cluster, brand-anchor, and randomized sentence search plan."""
     selected_tiers = tiers or ["tier1", "tier2", "tier3"]
     valid_verticals = [v for v in vertical_ids if v in VERTICAL_CATALOG]
     if not valid_verticals:
@@ -86,9 +162,15 @@ def build_trade_intelligence_plan(
     brands: list[str] = []
     scale_proxies: list[str] = []
 
+    def _allowed_proxy(p: str) -> bool:
+        if include_experience_centres:
+            return True
+        low = p.lower()
+        return not any(bad in low for bad in ("experience", "flagship", "exclusive gallery"))
+
     for cp in custom_proxies or []:
         cleaned = cp.strip()
-        if cleaned and cleaned not in scale_proxies:
+        if cleaned and _allowed_proxy(cleaned) and cleaned not in scale_proxies:
             scale_proxies.append(cleaned)
 
     for vid in valid_verticals:
@@ -105,15 +187,21 @@ def build_trade_intelligence_plan(
             else profile.luxury_proxies[:3] + profile.wholesale_proxies[:3]
         )
         for p in proxies:
-            if p not in scale_proxies:
+            if _allowed_proxy(p) and p not in scale_proxies:
                 scale_proxies.append(p)
 
-    seed_src = (
-        f"{state.lower()}|{'/'.join(sorted(valid_verticals))}|"
-        f"{turnover_target}|{'/'.join(custom_proxies or [])}"
-    )
-    seed = int(hashlib.sha256(seed_src.encode("utf-8")).hexdigest()[:8], 16)
-    rng = random.Random(seed)
+    if not scale_proxies:
+        scale_proxies.extend(INDEPENDENT_DEALER_FALLBACKS)
+
+    if randomize:
+        rng: random.Random = random.SystemRandom()
+    else:
+        seed_src = (
+            f"{state.lower()}|{'/'.join(sorted(valid_verticals))}|"
+            f"{turnover_target}|{include_experience_centres}|{'/'.join(custom_proxies or [])}"
+        )
+        seed = int(hashlib.sha256(seed_src.encode("utf-8")).hexdigest()[:8], 16)
+        rng = random.Random(seed)
 
     queries: list[ExpandedQuery] = []
     seen_queries: set[str] = set()
@@ -132,11 +220,18 @@ def build_trade_intelligence_plan(
             )
         )
 
-    # 1. Famous Trade Hub queries (multi-sentence variations across hubs)
-    for hub in hubs:
+    hubs_iter = list(hubs)
+    if randomize:
+        rng.shuffle(hubs_iter)
+
+    # 1. Famous Trade Hub queries
+    for hub in hubs_iter:
         vid = hub["vertical"]
         profile = VERTICAL_CATALOG[vid]
-        for core in profile.core_terms[:2]:
+        terms = list(profile.core_terms)
+        if randomize:
+            rng.shuffle(terms)
+        for core in terms[:2]:
             proxy = rng.choice(scale_proxies)
             _add_query(
                 profile.name,
@@ -145,26 +240,39 @@ def build_trade_intelligence_plan(
                 f"{core} {proxy} in {hub['hub']} {hub['city']}",
             )
         if include_brands and profile.brands:
+            brand_suffix = (
+                "authorized showroom"
+                if include_experience_centres
+                else "multi-brand dealer"
+            )
             for brand in rng.sample(profile.brands, k=min(3, len(profile.brands))):
                 _add_query(
                     profile.name,
                     f"{hub['hub']} {hub['city']}",
                     brand,
-                    f"{brand} authorized showroom {hub['hub']} {hub['city']}",
+                    f"{brand} {brand_suffix} {hub['hub']} {hub['city']}",
                 )
 
-    # 2. Tier 1 / Tier 2 / Tier 3 City + Turnover Proxy & Randomized Sentences
+    # 2. Tier 1 / Tier 2 / Tier 3 City + Turnover Proxy & Combinatorial Sentence Engine
     for tier in ("tier1", "tier2", "tier3"):
-        for city in cities_by_tier.get(tier, []):
+        city_list = list(cities_by_tier.get(tier, []))
+        if randomize:
+            rng.shuffle(city_list)
+        for city in city_list:
             for vid in valid_verticals:
                 profile = VERTICAL_CATALOG[vid]
-                for core in profile.core_terms[:3]:
+                terms = list(profile.core_terms)
+                if randomize:
+                    rng.shuffle(terms)
+                for core in terms[:3]:
                     proxy = rng.choice(scale_proxies)
+                    lead_word = rng.choice(_INTENT_PREFIXES)
                     templates = [
-                        f"top {core} {proxy} in {city} {state}",
-                        f"best {proxy} for {core} {city}",
+                        f"{lead_word} {core} {proxy} in {city} {state}",
+                        f"{proxy} for {core} near {city} {state}",
                         f"multi brand {core} distributor {city} {state}",
-                        f"largest {core} showroom {city} {state}",
+                        f"{core} wholesale and retail showroom in {city}",
+                        f"established {core} {proxy} {city} {state}",
                     ]
                     _add_query(profile.name, city, proxy, rng.choice(templates))
 
@@ -173,22 +281,30 @@ def build_trade_intelligence_plan(
                     for i in range(0, len(sample_brands), 2):
                         pair = sample_brands[i : i + 2]
                         label = " / ".join(pair)
+                        dealer_phrase = (
+                            "dealer showroom"
+                            if include_experience_centres
+                            else "multi-brand dealer"
+                        )
                         _add_query(
                             profile.name,
                             city,
                             label,
-                            f"{' '.join(pair)} dealer showroom in {city} {state}",
+                            f"{' '.join(pair)} {dealer_phrase} in {city} {state}",
                         )
 
     # 3. Cross-vertical intersection queries when user selects 2+ verticals
     if len(valid_verticals) >= 2 and all_cities:
         v_names = [VERTICAL_CATALOG[v].core_terms[0] for v in valid_verticals[:2]]
+        showroom_phrase = (
+            "flagship showroom" if include_experience_centres else "multi-brand dealer"
+        )
         for city in all_cities[:10]:
             _add_query(
                 "Cross-Vertical",
                 city,
                 "multi-vertical showroom",
-                f"{v_names[0]} and {v_names[1]} flagship showroom {city} {state}",
+                f"{v_names[0]} and {v_names[1]} {showroom_phrase} {city} {state}",
             )
 
     return TradeIntelligencePlan(

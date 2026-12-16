@@ -63,6 +63,27 @@ export function SettingsModal({ open, apiKeys, onSave, onClose }: SettingsModalP
           </div>
 
           <div>
+            <label className="mb-1 flex items-center justify-between text-xs font-medium text-slate-300">
+              <span>Serper.dev API Key <span className="text-emerald-300">(Recommended — 2,500 Free)</span></span>
+              <a
+                href="https://serper.dev"
+                target="_blank"
+                rel="noreferrer"
+                className="text-[11px] text-indigo-400 underline hover:text-indigo-300"
+              >
+                Get free key
+              </a>
+            </label>
+            <input
+              type="password"
+              value={draft.serper_api_key}
+              onChange={(e) => setDraft({ ...draft, serper_api_key: e.target.value })}
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-indigo-500 focus:outline-none"
+              placeholder="serper_..."
+            />
+          </div>
+
+          <div>
             <label className="mb-1 block text-xs font-medium text-slate-300">
               Google Places API (New) Key
             </label>

@@ -101,6 +101,7 @@ def extract_adaptive_followups(
     target_verticals: list[str] | None = None,
     state: str = "",
     max_followups: int = 20,
+    include_experience_centres: bool = True,
 ) -> list[ExpandedQuery]:
     """Learn from Wave 1 Google results and synthesize targeted Wave 2 follow-up sentences."""
     if not wave1_leads or max_followups <= 0:
@@ -142,11 +143,16 @@ def extract_adaptive_followups(
     for loc, cat_hint in localities:
         term = cat_hint.lower() if cat_hint else primary_cat
         loc_with_state = f"{loc} {state}".strip() if state and state.lower() not in loc.lower() else loc
+        first_phrase = (
+            f"authorized {term} flagship showroom in {loc_with_state}"
+            if include_experience_centres
+            else f"multi brand {term} dealer in {loc_with_state}"
+        )
         _add(
             vertical_label,
             loc,
             "Adaptive: Locality",
-            f"authorized {term} flagship showroom in {loc_with_state}",
+            first_phrase,
         )
         _add(
             vertical_label,
@@ -162,11 +168,16 @@ def extract_adaptive_followups(
 
     for brand in top_brands[:4]:
         for loc in top_locs[:2]:
+            brand_phrase = (
+                f"{brand} exclusive experience centre and dealer {loc}"
+                if include_experience_centres
+                else f"{brand} multi-brand dealer and distributor {loc}"
+            )
             _add(
                 vertical_label,
                 loc,
                 f"Adaptive Brand: {brand}",
-                f"{brand} exclusive experience centre and dealer {loc}",
+                brand_phrase,
             )
 
     for cat in top_categories[:3]:

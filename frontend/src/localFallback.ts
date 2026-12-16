@@ -151,6 +151,13 @@ export const staticFallback = {
         requires_keys: [],
       },
       {
+        id: "serper",
+        name: "Serper.dev Google Maps (2,500 Free)",
+        description: "Requires Backend API URL + Serper.dev API key (2,500 free queries).",
+        configured: false,
+        requires_keys: ["serper_api_key"],
+      },
+      {
         id: "google_places",
         name: "Google Places API (New)",
         description: "Requires Backend API URL in Settings + Google Places API key.",
@@ -185,6 +192,8 @@ export const staticFallback = {
     turnover_target: TurnoverTarget;
     include_brands: boolean;
     include_hubs: boolean;
+    include_experience_centres?: boolean;
+    randomize_sentences?: boolean;
     custom_proxies?: string[];
     max_queries?: number;
   }): TradePlanResponse {
@@ -216,9 +225,15 @@ export const staticFallback = {
     const brands = payload.include_brands
       ? Array.from(new Set(verts.flatMap((v) => v.brands)))
       : [];
-    const scaleProxies = Array.from(
+    const rawProxies = Array.from(
       new Set([...(payload.custom_proxies || []), ...GLOBAL_15CR_PROXIES])
     );
+    const scaleProxies =
+      payload.include_experience_centres === false
+        ? rawProxies.filter(
+            (p) => !p.includes("experience") && !p.includes("flagship") && !p.includes("exclusive gallery")
+          )
+        : rawProxies;
 
     const queries: QueryDetailItem[] = [];
     const maxQ = payload.max_queries ?? 36;
